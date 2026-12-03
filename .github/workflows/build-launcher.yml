@@ -3,7 +3,7 @@
 # - Lancement manuel (onglet Actions > "Build launcher" > Run workflow) :
 #   construit l'installateur et le met en téléchargement dans l'exécution
 #   (artefact "installateur-windows"). RIEN n'est publié : sert à tester.
-# - Pousser une étiquette de version (ex. v1.0.5, identique à "version" de
+# - Pousser une étiquette de version (ou une branche release/X.Y.Z) (ex. v1.0.5, identique à "version" de
 #   package.json) : construit l'installateur et crée une release GitHub en
 #   BROUILLON (invisible des joueurs). Après essai, la publier la rend disponible
 #   à la mise à jour automatique.
@@ -14,6 +14,8 @@ on:
   push:
     tags:
       - 'v*'
+    branches:
+      - 'release/**'
 
 permissions:
   contents: write
@@ -33,11 +35,11 @@ jobs:
         run: npm ci
 
       - name: Construire l'installateur (test, sans publication)
-        if: github.ref_type != 'tag'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/')
         run: npm run build:win
 
       - name: Publier la release (étiquette de version)
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || startsWith(github.ref_name, 'release/')
         run: npm run release:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -48,7 +50,7 @@ jobs:
           EP_DRAFT: 'true'
 
       - name: Mettre l'installateur en téléchargement (test)
-        if: github.ref_type != 'tag'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/')
         uses: actions/upload-artifact@v4
         with:
           name: installateur-windows
