@@ -1,0 +1,51 @@
+# Construit l'installateur Windows du launcher sur GitHub (aucun PC requis).
+#
+# - Lancement manuel (onglet Actions > "Build launcher" > Run workflow) :
+#   construit l'installateur et le met en téléchargement dans l'exécution
+#   (artefact "installateur-windows"). RIEN n'est publié : sert à tester.
+# - Pousser une étiquette de version (ex. v1.0.5, identique à "version" de
+#   package.json) : construit ET publie la release GitHub, ce qui déclenche la
+#   mise à jour automatique chez les joueurs.
+name: Build launcher
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Construire l'installateur (test, sans publication)
+        if: github.ref_type != 'tag'
+        run: npm run build:win
+
+      - name: Publier la release (étiquette de version)
+        if: github.ref_type == 'tag'
+        run: npm run release:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mettre l'installateur en téléchargement (test)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installateur-windows
+          path: |
+            dist/*.exe
+            dist/latest.yml
