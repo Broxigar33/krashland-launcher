@@ -4,8 +4,9 @@
 #   construit l'installateur et le met en téléchargement dans l'exécution
 #   (artefact "installateur-windows"). RIEN n'est publié : sert à tester.
 # - Pousser une étiquette de version (ex. v1.0.5, identique à "version" de
-#   package.json) : construit ET publie la release GitHub, ce qui déclenche la
-#   mise à jour automatique chez les joueurs.
+#   package.json) : construit l'installateur et crée une release GitHub en
+#   BROUILLON (invisible des joueurs). Après essai, la publier la rend disponible
+#   à la mise à jour automatique.
 name: Build launcher
 
 on:
@@ -40,6 +41,11 @@ jobs:
         run: npm run release:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Brouillon : la release n'est visible ni des joueurs ni de la mise à jour
+          # automatique tant que le propriétaire n'a pas cliqué sur « Publish release »
+          # (GitHub > Releases > brouillon > Edit > Publish). Retirer cette ligne pour
+          # publier directement à chaque étiquette.
+          EP_DRAFT: 'true'
 
       - name: Mettre l'installateur en téléchargement (test)
         if: github.ref_type != 'tag'
