@@ -3,7 +3,7 @@ import { join } from 'path'
 import fs from 'fs'
 import Store from 'electron-store'
 import { setupLogging } from './logger.js'
-import { syncGame, fetchManifestVersion, findObsoleteFiles, deleteObsoleteFiles } from './gameManager.js'
+import { syncGame, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles } from './gameManager.js'
 import { launchGame } from './gameLauncher.js'
 import { setupAutoUpdate } from './autoUpdate.js'
 import config from './config.js'
@@ -209,9 +209,14 @@ ipcMain.handle('game:play', async () => {
 // a réellement changé — pas un check complet coûteux).
 ipcMain.handle('game:checkVersion', async () => {
   try {
-    const remoteVersion = await fetchManifestVersion()
     const localVersion = store.get('game.manifestVersion')
-    return { ok: true, upToDate: localVersion === remoteVersion, remoteVersion, localVersion }
+    const installPath = store.get('game.installPath')
+    if (!installPath) {
+      const remoteVersion = await fetchManifestVersion()
+      return { ok: true, upToDate: localVersion === remoteVersion, remoteVersion, localVersion }
+    }
+    const q = await quickCheck(installPath, localVersion)
+    return { ok: true, upToDate: q.upToDate, remoteVersion: q.remoteVersion, localVersion, reason: q.reason, file: q.file }
   } catch (err) {
     return { ok: false, error: err.message }
   }

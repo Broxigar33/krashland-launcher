@@ -72,6 +72,28 @@ export async function fetchManifest() {
  * comparer ni télécharger. Utilisé au démarrage pour savoir si un sync est
  * nécessaire, sans payer le coût d'un diff complet à chaque ouverture.
  */
+/**
+ * Contrôle rapide (aucune lecture de contenu) : le manifest distant est-il à la
+ * même version que la dernière synchro ET tous ses fichiers existent-ils avec la
+ * bonne taille ? Évite d'afficher « prêt à jouer » quand un patch a été supprimé.
+ */
+export async function quickCheck(installPath, localVersion) {
+  const manifest = await fetchManifest()
+  if (localVersion !== manifest.version) {
+    return { upToDate: false, remoteVersion: manifest.version, reason: 'version' }
+  }
+  for (const f of manifest.files) {
+    try {
+      if (fs.statSync(path.join(installPath, f.path)).size !== f.size) {
+        return { upToDate: false, remoteVersion: manifest.version, reason: 'taille', file: f.path }
+      }
+    } catch {
+      return { upToDate: false, remoteVersion: manifest.version, reason: 'absent', file: f.path }
+    }
+  }
+  return { upToDate: true, remoteVersion: manifest.version }
+}
+
 export async function fetchManifestVersion() {
   const manifest = await fetchManifest()
   return manifest.version
@@ -108,6 +130,12 @@ async function checkSingleFile(installPath, file) {
     if (localHash !== file.sha256) {
       console.log(`[sync] SHA256  : ${file.path} (mtime local=${localMtime} manifest=${file.mtime})`)
       return true
+    }
+    // Contenu identique au manifest : on aligne la date du fichier sur celle du
+    // manifest, pour que les prochains lancements prennent le fast-path
+    // taille+mtime au lieu de re-hasher plusieurs dizaines de Go à chaque fois.
+    if (file.mtime) {
+      try { fs.utimesSync(localPath, file.mtime, file.mtime) } catch {}
     }
     return false
   } catch {
