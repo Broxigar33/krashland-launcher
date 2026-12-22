@@ -626,6 +626,55 @@ export function deleteObsoleteFiles(installPath, files) {
   return removed
 }
 
+/**
+ * Fichiers et addons RETIRÉS, déclarés par le serveur dans le manifest :
+ *   "obsolete": ["Data/Patch-ZZZ2.mpq", "Interface/AddOns/KrashlandForge", ...]
+ * Contrairement à findObsoleteFiles (qui dépend de l'historique des synchros du joueur),
+ * cette liste s'applique à TOUS les joueurs, quelle que soit leur version de départ.
+ *
+ * Garde-fous : seuls sont acceptés
+ *   - un patch MPQ : Data/<nom>.mpq ou Data/<locale>/<nom>.mpq ;
+ *   - un dossier d'addon : Interface/AddOns/<Nom> (jamais Blizzard_*).
+ * Une entrée qui figure aussi dans manifest.files (ou dont un fichier y figure) est ignorée,
+ * et rien ne peut sortir du dossier d'installation. Un fichier verrouillé (jeu ouvert) est
+ * simplement réessayé à la synchro suivante.
+ */
+export function removeRetiredFiles(installPath, manifest) {
+  const list = Array.isArray(manifest?.obsolete) ? manifest.obsolete : []
+  const removed = []
+  if (!list.length) return removed
+  const kept = (manifest.files || []).map(f => String(f.path).replace(/\\/g, '/').toLowerCase())
+  const root = path.resolve(installPath)
+  for (const raw of list) {
+    if (typeof raw !== 'string') continue
+    const rel = raw.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '')
+    if (!rel || rel.includes('..') || rel.includes(':')) continue
+    const low = rel.toLowerCase()
+    const isPatch = /^data\/([a-z]{4}\/)?[^/]+\.mpq$/i.test(rel)
+    const isAddon = /^interface\/addons\/[^/]+$/i.test(rel) && !/^interface\/addons\/blizzard_/i.test(rel)
+    if (!isPatch && !isAddon) {
+      console.warn(`[retired] entrée refusée (type non autorisé) : ${rel}`)
+      continue
+    }
+    if (kept.some(k => k === low || k.startsWith(low + '/'))) {
+      console.warn(`[retired] entrée ignorée (présente aussi dans le manifest) : ${rel}`)
+      continue
+    }
+    const full = path.resolve(root, rel)
+    if (!full.toLowerCase().startsWith((root + path.sep).toLowerCase())) continue
+    try {
+      if (!fs.existsSync(full)) continue
+      if (isPatch) fs.unlinkSync(full)
+      else fs.rmSync(full, { recursive: true, force: true })
+      removed.push(rel)
+      console.log(`[retired] supprimé : ${rel}`)
+    } catch (err) {
+      console.warn(`[retired] impossible de supprimer ${rel} (réessai à la prochaine synchro) : ${err.message}`)
+    }
+  }
+  return removed
+}
+
 function ensureRealmlist(installPath) {
   // Le seul realmlist.wtf réellement lu par le client 3.3.5 est celui dans
   // Data/<locale>/ — celui qu'on écrivait par erreur à la racine du dossier
@@ -760,6 +809,9 @@ export async function syncGame(installPath, onProgress, confirmDownload) {
 
   ensureRealmlist(installPath)
 
+  // Retire les patchs et addons que le serveur déclare obsolètes (liste "obsolete" du manifest)
+  const retired = removeRetiredFiles(installPath, manifest)
+
   onProgress?.({ phase: 'ready' })
-  return { updated: toDownload.length, version: manifest.version, manifestFiles: manifest.files.map(f => f.path) }
+  return { updated: toDownload.length, retired, version: manifest.version, manifestFiles: manifest.files.map(f => f.path) }
 }
