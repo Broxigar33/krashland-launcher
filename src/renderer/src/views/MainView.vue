@@ -6,8 +6,8 @@
     <!-- SIDEBAR -->
     <aside class="sidebar">
       <nav class="side-nav">
-        <a class="side-link" :class="{ active: tab === 'news' }" @click="tab = 'news'">📰 Actualités</a>
         <a class="side-link" :class="{ active: tab === 'videos' }" @click="openVideos">▶️ Vidéos</a>
+        <a class="side-link" :class="{ active: tab === 'news' }" @click="tab = 'news'">📰 Actualités</a>
         <a class="side-link" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">⚙️ Options</a>
       </nav>
 
@@ -152,7 +152,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import OnboardingView from './OnboardingView.vue'
 
-const tab = ref('news')
+const tab = ref('videos')
 const news = ref([])
 const newsLoading = ref(false)
 const newsError = ref('')
@@ -402,6 +402,9 @@ onMounted(async () => {
   discordUrl.value = cfg.discordUrl
   voteUrl.value = cfg.voteUrl
   if (cfg.youtubeUrl) youtubeUrl.value = cfg.youtubeUrl
+
+  // Rubrique par défaut : les vidéos YouTube
+  loadVideos()
 
   // Démarrage du polling statut serveur (après résolution de apiBaseUrl)
   fetchServerStats()
