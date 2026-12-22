@@ -7,6 +7,7 @@
     <aside class="sidebar">
       <nav class="side-nav">
         <a class="side-link" :class="{ active: tab === 'news' }" @click="tab = 'news'">📰 Actualités</a>
+        <a class="side-link" :class="{ active: tab === 'videos' }" @click="openVideos">▶️ Vidéos</a>
         <a class="side-link" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">⚙️ Options</a>
       </nav>
 
@@ -52,6 +53,41 @@
             <span class="news-read-more">Lire sur le site →</span>
           </article>
         </div>
+      </div>
+
+      <div v-else-if="tab === 'videos'" class="videos-tab">
+        <h2 class="content-title glow-gold">Vidéos Krashland</h2>
+        <div class="divider-ornament" />
+        <div v-if="videosLoading" class="state-msg">Chargement...</div>
+        <div v-else-if="videosError" class="state-msg state-error">
+          Impossible de charger les vidéos ({{ videosError }}).
+          <button class="btn btn-outline btn-recheck" style="margin-top:.75rem" @click="openExternal(youtubeUrl)">Ouvrir la chaîne YouTube</button>
+          <button class="btn btn-outline btn-recheck" style="margin-top:.5rem" @click="loadVideos(true)">Réessayer</button>
+        </div>
+        <div v-else-if="!videos.length" class="state-msg">Aucune vidéo pour le moment.</div>
+        <template v-else>
+          <div class="video-grid">
+            <article
+              v-for="v in videos"
+              :key="v.id"
+              class="video-item card"
+              role="link"
+              tabindex="0"
+              @click="openExternal(v.url)"
+              @keydown.enter="openExternal(v.url)"
+            >
+              <div class="video-thumb">
+                <img :src="v.thumb" :alt="v.title" loading="lazy" />
+                <span class="video-play">▶</span>
+              </div>
+              <h3>{{ v.title }}</h3>
+              <span class="news-date">{{ formatDate(v.published) }}</span>
+            </article>
+          </div>
+          <button class="btn btn-outline btn-recheck" style="margin-top:1rem" @click="openExternal(youtubeUrl)">
+            ▶️ Toutes les vidéos sur YouTube
+          </button>
+        </template>
       </div>
 
       <div v-else-if="tab === 'settings'" class="settings-tab">
@@ -156,6 +192,31 @@ const CONTENT_UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000
 const websiteUrl = ref('')
 const discordUrl = ref('')
 const voteUrl = ref('')
+const youtubeUrl = ref('https://www.youtube.com/@Krashland')
+
+// Rubrique Vidéos (flux YouTube de la chaîne, lu par le process main)
+const videos = ref([])
+const videosLoading = ref(false)
+const videosError = ref('')
+let videosLoaded = false
+async function loadVideos(force = false) {
+  videosLoading.value = true
+  videosError.value = ''
+  try {
+    const res = await window.krash.youtube.list(force)
+    if (!res.ok) throw new Error(res.error || 'Erreur')
+    videos.value = res.videos
+    videosLoaded = true
+  } catch (e) {
+    videosError.value = e.message || 'Erreur'
+  } finally {
+    videosLoading.value = false
+  }
+}
+function openVideos() {
+  tab.value = 'videos'
+  if (!videosLoaded && !videosLoading.value) loadVideos()
+}
 
 const progressPercent = computed(() => {
   if (!totalBytes.value) return 0
@@ -340,6 +401,7 @@ onMounted(async () => {
   websiteUrl.value = cfg.websiteUrl
   discordUrl.value = cfg.discordUrl
   voteUrl.value = cfg.voteUrl
+  if (cfg.youtubeUrl) youtubeUrl.value = cfg.youtubeUrl
 
   // Démarrage du polling statut serveur (après résolution de apiBaseUrl)
   fetchServerStats()
@@ -484,6 +546,14 @@ onUnmounted(() => {
 .state-error { color: #cc6d6d; }
 
 .news-list { display: flex; flex-direction: column; gap: 1rem; }
+.video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem; }
+.video-item { padding: .6rem; cursor: pointer; display: flex; flex-direction: column; gap: .45rem; }
+.video-item:hover { transform: translateY(-1px); border-color: var(--gold-dim, var(--border-bright)); }
+.video-item:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--gold-glow); }
+.video-item h3 { font-size: .85rem; line-height: 1.25; margin: 0; }
+.video-thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; background: #000; }
+.video-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.video-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 1.6rem; color: #fff; text-shadow: 0 0 8px #000; opacity: .85; }
 .news-item { padding: 1rem 1.15rem; cursor: pointer; }
 .news-item:hover { transform: translateY(-1px); border-color: var(--gold-dim, var(--border-bright)); }
 .news-item:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--gold-glow); }

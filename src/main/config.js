@@ -27,6 +27,10 @@ export default {
   WEBSITE_URL: process.env.KRASH_WEBSITE_URL || 'https://krashland.fr',
   DISCORD_URL: 'https://discord.gg/MfWpPBDCcm',
   VOTE_URL: 'https://serveur-prive.net/world-of-warcraft/krashland/vote',
+  YOUTUBE_URL: 'https://www.youtube.com/@Krashland',
+  // Identifiant technique de la chaîne (UC...) : laissé à null, il est lu automatiquement
+  // depuis la page @Krashland au premier affichage de la rubrique Vidéos.
+  YOUTUBE_CHANNEL_ID: null,
 
   // Realmlist par défaut écrit dans Data/frFR/realmlist.wtf lors de l'install
   // (c'est le seul realmlist.wtf lu par le client 3.3.5 — celui à la racine

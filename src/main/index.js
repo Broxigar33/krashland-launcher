@@ -5,6 +5,7 @@ import Store from 'electron-store'
 import { setupLogging } from './logger.js'
 import { syncGame, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles } from './gameManager.js'
 import { launchGame } from './gameLauncher.js'
+import { fetchYoutubeVideos } from './youtube.js'
 import { setupAutoUpdate } from './autoUpdate.js'
 import config from './config.js'
 
@@ -70,8 +71,11 @@ ipcMain.handle('config:get', () => ({
   websiteUrl: config.WEBSITE_URL,
   discordUrl: config.DISCORD_URL,
   voteUrl: config.VOTE_URL,
+  youtubeUrl: config.YOUTUBE_URL,
   appVersion: app.getVersion()
 }))
+
+ipcMain.handle('youtube:list', (_e, force) => fetchYoutubeVideos(!!force))
 
 ipcMain.on('window:minimize', () => mainWindow?.minimize())
 ipcMain.on('window:close', () => mainWindow?.close())

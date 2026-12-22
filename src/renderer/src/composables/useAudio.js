@@ -1,10 +1,10 @@
 import { ref } from 'vue'
-import anduinUrl from '@/assets/anduin.mp3'
+import wowMusicUrl from '@/assets/wow.mp3'
 
 const MUTE_KEY = 'krash_audio_muted'
 
 // Singleton : une seule instance audio partagée dans tout le launcher.
-const audio = new Audio(anduinUrl)
+const audio = new Audio(wowMusicUrl)
 audio.loop = true
 audio.volume = 0.3
 
