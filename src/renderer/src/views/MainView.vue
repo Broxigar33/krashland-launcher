@@ -26,6 +26,7 @@
         <a v-if="instagramUrl" class="ext-link" @click="openExternal(instagramUrl)">📷 Instagram</a>
         <a v-if="facebookUrl" class="ext-link" @click="openExternal(facebookUrl)">👍 Facebook</a>
         <a v-if="twitchUrl" class="ext-link" @click="openExternal(twitchUrl)">🎮 Twitch</a>
+        <a v-if="tiktokUrl" class="ext-link" @click="openExternal(tiktokUrl)">🎵 TikTok</a>
       </div>
     </aside>
 
@@ -237,6 +238,7 @@ const voteUrl = ref('')
 const instagramUrl = ref('')
 const facebookUrl = ref('')
 const twitchUrl = ref('')
+const tiktokUrl = ref('')
 const youtubeUrl = ref('https://www.youtube.com/@Krashland')
 
 // Rubrique Vidéos (flux YouTube de la chaîne, lu par le process main)
@@ -508,6 +510,7 @@ onMounted(async () => {
   instagramUrl.value = cfg.instagramUrl || ''
   facebookUrl.value = cfg.facebookUrl || ''
   twitchUrl.value = cfg.twitchUrl || ''
+  tiktokUrl.value = cfg.tiktokUrl || ''
 
   // Rubrique par défaut : les vidéos YouTube
   loadVideos()

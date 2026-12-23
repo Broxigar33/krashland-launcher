@@ -77,6 +77,7 @@ ipcMain.handle('config:get', () => ({
   instagramUrl: config.INSTAGRAM_URL,
   facebookUrl: config.FACEBOOK_URL,
   twitchUrl: config.TWITCH_URL,
+  tiktokUrl: config.TIKTOK_URL,
   appVersion: app.getVersion()
 }))
 
