@@ -19,12 +19,13 @@ function sha256Short(file) {
 
 const mb = (n) => (n / 1048576).toFixed(1) + ' Mo'
 
-export async function buildDiagnostic({ appVersion, installPath, manifestVersion, installVerified, sigRequired, speedLimit }) {
+export async function buildDiagnostic({ appVersion, installPath, manifestVersion, installVerified, sigRequired, speedLimit, legacyCleanup, legacyRemoved }) {
   const L = []
   L.push('=== Diagnostic Krashland Launcher ===')
   L.push(`Date : ${new Date().toISOString()}`)
   L.push(`Launcher : ${appVersion} | ${process.platform} ${os.release()} ${process.arch} | Electron ${process.versions.electron}`)
   L.push(`Manifest local : ${manifestVersion || 'aucun'} | vérifié : ${installVerified ? 'oui' : 'non'} | signature exigée : ${sigRequired ? 'oui' : 'non'}`)
+  L.push(`Nettoyage des anciens patchs : ${legacyCleanup}${legacyRemoved?.length ? ' (supprimés : ' + legacyRemoved.join(', ') + ')' : ''}`)
   L.push(`Limite de débit : ${speedLimit ? speedLimit + ' Mo/s' : 'aucune'}`)
 
   let remote = null

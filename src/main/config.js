@@ -19,6 +19,16 @@ MCowBQYDK2VwAyEAz7VAm5EFq2ErzTuQneKSwrdlLibdpZGtI8Z9+IE+sbw=
   DOWNLOAD_CONNECTIONS: Number(process.env.KRASH_DL_CONNECTIONS) || 4,
   SEGMENT_MIN_BYTES: Number(process.env.KRASH_SEGMENT_MIN) || 200 * 1024 * 1024,
 
+  // Anciens patchs : distribués par le launcher au 24 novembre 2026 (manifests 1.0.17 à 1.0.21) puis retirés du
+  // manifest (à partir de la 1.0.24). Les joueurs qui les ont encore peuvent avoir des apparences cassées
+  // (personnage nu, monture invisible) car ils se chargent avec les patchs actuels. Le launcher 1.0.9 les supprime
+  // UNE fois ; un fichier qui figure dans le manifest actuel n'est jamais touché.
+  LEGACY_PATCHES: [
+    'Data/Patch-W.mpq', 'Data/Patch-XR.mpq', 'Data/Patch-XS.mpq', 'Data/Patch-XT.mpq', 'Data/Patch-YW.mpq',
+    'Data/patch-G.mpq', 'Data/patch-Y.mpq'
+  ],
+  LEGACY_CLEANUP_ID: '1.0.9',
+
   // Serveur de secours : utilisé si le serveur principal est injoignable pour le manifest
   // ou pour un fichier individuel (après épuisement des retries sur le primaire).
   // Doit exposer la même arborescence que MANIFEST_URL (manifest.json + Data/, etc.).

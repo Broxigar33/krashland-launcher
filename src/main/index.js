@@ -3,7 +3,7 @@ import { join } from 'path'
 import fs from 'fs'
 import Store from 'electron-store'
 import { setupLogging } from './logger.js'
-import { syncGame, fetchManifest, diffManifest, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles, setSignatureRequired, wasLastManifestSigned, setSpeedLimit } from './gameManager.js'
+import { legacyCleanup, syncGame, fetchManifest, diffManifest, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles, setSignatureRequired, wasLastManifestSigned, setSpeedLimit } from './gameManager.js'
 import { buildDiagnostic } from './diagnostic.js'
 import { launchGame } from './gameLauncher.js'
 import { fetchYoutubeVideos } from './youtube.js'
@@ -330,6 +330,8 @@ ipcMain.handle('game:diagnostic', async () => {
       manifestVersion: store.get('game.manifestVersion'),
       installVerified: store.get('game.installVerified'),
       sigRequired: !!store.get('manifest.sigRequired'),
+      legacyCleanup: store.get('cleanup.legacy') || 'pas encore fait',
+      legacyRemoved: store.get('cleanup.legacyRemoved') || [],
       speedLimit: Number(store.get('game.speedLimit')) || 0
     }) }
   } catch (err) {
@@ -358,9 +360,29 @@ ipcMain.handle('update:install', () => {
   updater?.quitAndInstall()
 })
 
+// Nettoyage unique des anciens patchs (une seule fois par version, voir config.LEGACY_PATCHES). Si le jeu est
+// lancé ou le serveur injoignable, on réessaie au prochain démarrage du launcher.
+async function runLegacyCleanupOnce() {
+  try {
+    const installPath = store.get('game.installPath')
+    if (!installPath || store.get('cleanup.legacy') === config.LEGACY_CLEANUP_ID) return
+    applyNetSettings()
+    const r = await legacyCleanup(installPath)
+    if (r.removed.length) {
+      console.log(`[cleanup] anciens patchs supprimés : ${r.removed.join(', ')}`)
+      store.set('cleanup.legacyRemoved', [...(store.get('cleanup.legacyRemoved') || []), ...r.removed])
+    }
+    if (r.done) store.set('cleanup.legacy', config.LEGACY_CLEANUP_ID)
+    else if (r.reason) console.log(`[cleanup] reporté (${r.reason})`)
+  } catch (err) {
+    console.warn('[cleanup] échec :', err.message)
+  }
+}
+
 app.whenReady().then(() => {
   setupLogging()
   createWindow()
+  runLegacyCleanupOnce()
   updater = setupAutoUpdate(
     (channel, payload) => safeSend(mainWindow?.webContents, channel, payload),
     // Tant qu'une synchro du jeu tourne, on ne redémarre pas le launcher pour

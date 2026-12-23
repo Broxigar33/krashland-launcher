@@ -920,8 +920,26 @@ export function deleteObsoleteFiles(installPath, files) {
  * et rien ne peut sortir du dossier d'installation. Un fichier verrouillé (jeu ouvert) est
  * simplement réessayé à la synchro suivante.
  */
-export function removeRetiredFiles(installPath, manifest) {
-  const list = Array.isArray(manifest?.obsolete) ? manifest.obsolete : []
+/**
+ * Nettoyage unique des anciens patchs listés dans config.LEGACY_PATCHES (voir config.js). Retourne
+ * { done, removed } : done=false si on n'a pas pu agir (jeu lancé, manifest injoignable) -> à retenter plus tard.
+ */
+export async function legacyCleanup(installPath) {
+  if (!installPath || !fs.existsSync(path.join(installPath, 'Data'))) return { done: false, removed: [] }
+  if (await isGameRunning(installPath)) return { done: false, removed: [], reason: 'jeu lancé' }
+  let manifest
+  try { manifest = await fetchManifest() } catch (err) { return { done: false, removed: [], reason: err.message } }
+  const removed = removeRetiredFiles(installPath, { files: manifest.files, obsolete: [] }, config.LEGACY_PATCHES)
+  // Fichiers restants malgré la suppression (verrouillés) : on réessaiera
+  const left = config.LEGACY_PATCHES.filter((rel) => {
+    const inManifest = manifest.files.some((f) => f.path.toLowerCase() === rel.toLowerCase())
+    return !inManifest && fs.existsSync(path.join(installPath, rel))
+  })
+  return { done: left.length === 0, removed }
+}
+
+export function removeRetiredFiles(installPath, manifest, extraList = []) {
+  const list = [...(Array.isArray(manifest?.obsolete) ? manifest.obsolete : []), ...extraList]
   const removed = []
   if (!list.length) return removed
   const kept = (manifest.files || []).map(f => String(f.path).replace(/\\/g, '/').toLowerCase())
@@ -931,7 +949,7 @@ export function removeRetiredFiles(installPath, manifest) {
     const rel = raw.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '')
     if (!rel || rel.includes('..') || rel.includes(':')) continue
     const low = rel.toLowerCase()
-    const isPatch = /^data\/([a-z]{4}\/)?[^/]+\.mpq$/i.test(rel)
+    const isPatch = /^data\/([a-z]{4}\/)?(custom\/)?[^/]+\.mpq$/i.test(rel)
     const isAddon = /^interface\/addons\/[^/]+$/i.test(rel) && !/^interface\/addons\/blizzard_/i.test(rel)
     if (!isPatch && !isAddon) {
       console.warn(`[retired] entrée refusée (type non autorisé) : ${rel}`)
