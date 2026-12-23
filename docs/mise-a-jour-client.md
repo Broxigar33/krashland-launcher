@@ -84,3 +84,16 @@ la mise à jour et ne télécharger que les fichiers modifiés.
 - Les fichiers retirés du manifest ne sont jamais supprimés automatiquement chez le
   joueur : c'est le bouton « Rechercher des fichiers obsolètes » dans Options qui les
   propose, et le joueur confirme.
+
+## Certifier les empreintes de tous les fichiers (outil `rehash-manifest.js`)
+
+`generate-manifest.js` réutilise les anciennes empreintes ; si l'ancien manifest n'en avait pas (très gros patchs),
+rien ne les recalcule et la vérification complète du launcher ne peut contrôler que la taille. Pour tout certifier :
+
+```bash
+node tools/rehash-manifest.js manifest-en-ligne.json "D:\chemin\vers\le\client" 1.0.43 --key="…\manifest-signing.pem" --skip=Interface/AddOns/KrashlandUI/
+```
+
+L'outil part du manifest en ligne (il ne parcourt pas le dossier du jeu : aucun fichier de test ne peut entrer dans la
+distribution), calcule le SHA-256 de chaque fichier, contrôle les tailles et signe le résultat seulement s'il n'y a
+aucun écart. `--skip` : fichiers/dossiers volontairement en avance en local (version en test), conservés tels quels.
