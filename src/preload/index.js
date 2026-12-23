@@ -35,7 +35,8 @@ contextBridge.exposeInMainWorld('krash', {
     play: () => ipcRenderer.invoke('game:play'),
     findObsolete: () => ipcRenderer.invoke('game:findObsolete'),
     deleteObsolete: (files) => ipcRenderer.invoke('game:deleteObsolete', files),
-    openLogs: () => ipcRenderer.invoke('game:openLogs')
+    openLogs: () => ipcRenderer.invoke('game:openLogs'),
+    diagnostic: () => ipcRenderer.invoke('game:diagnostic')
   },
   update: {
     check: () => ipcRenderer.invoke('update:check'),

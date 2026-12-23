@@ -4,7 +4,7 @@ import log from './logger.js'
 
 /**
  * Auto-update du LAUNCHER lui-même (pas du jeu) via GitHub Releases.
- * Le repo GitHub (ZKYXYKZ/krashland-launcher) est PUBLIC : aucun token n'est
+ * Le repo GitHub (Broxigar33/krashland-launcher) est PUBLIC : aucun token n'est
  * nécessaire côté joueur pour lire les releases (autoUpdater fonctionne sans
  * authentification). Le GH_TOKEN reste utile uniquement côté développeur, au
  * moment de PUBLIER une release (npm run release:win / release.bat), jamais

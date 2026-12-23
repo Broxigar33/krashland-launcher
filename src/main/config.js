@@ -9,6 +9,16 @@ export default {
   // juste "manifest.json" par son chemin relatif (voir gameManager.js, getUrlForFile).
   MANIFEST_URL: process.env.KRASH_MANIFEST_URL || 'https://www.krashland.fr/repo/client/manifest.json',
 
+  // Clé publique (Ed25519) qui vérifie la signature du manifest (manifest.json.sig). La clé privée n'est
+  // jamais dans ce dépôt : elle reste sur le PC de l'administrateur (voir tools/generate-manifest.js).
+  MANIFEST_PUBLIC_KEY: `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAz7VAm5EFq2ErzTuQneKSwrdlLibdpZGtI8Z9+IE+sbw=
+-----END PUBLIC KEY-----`,
+
+  // Téléchargement des gros fichiers en plusieurs flux : nombre de connexions et taille minimale du fichier.
+  DOWNLOAD_CONNECTIONS: Number(process.env.KRASH_DL_CONNECTIONS) || 4,
+  SEGMENT_MIN_BYTES: Number(process.env.KRASH_SEGMENT_MIN) || 200 * 1024 * 1024,
+
   // Serveur de secours : utilisé si le serveur principal est injoignable pour le manifest
   // ou pour un fichier individuel (après épuisement des retries sur le primaire).
   // Doit exposer la même arborescence que MANIFEST_URL (manifest.json + Data/, etc.).

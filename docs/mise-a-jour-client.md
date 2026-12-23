@@ -18,8 +18,12 @@ Ajoute, remplace ou supprime les fichiers dans ta copie locale du client.
 Ouvre un terminal dans le dossier du launcher et lance :
 
 ```bash
-node tools/generate-manifest.js "D:\chemin\vers\le\client" 1.0.16
+node tools/generate-manifest.js "D:\chemin\vers\le\client" 1.0.16 --key="D:\chemin\vers\manifest-signing.pem"
 ```
+
+`--key` : la clé privée de signature (créée une fois, jamais dans le dépôt ni sur le serveur ; sur le PC
+d'administration elle est dans `Luadevtoprod\_cles_launcher\manifest-signing.pem`). Le script écrit
+`manifest.json` **et** `manifest.json.sig`. Sans clé, il prévient « MANIFEST NON SIGNÉ ».
 
 - Premier argument : le dossier du client.
 - Deuxième argument : le nouveau numéro de version. **Il doit être différent du précédent**,
@@ -38,7 +42,7 @@ les fichiers réellement modifiés sont relus.
 **L'ordre est important.**
 
 1. D'abord **les fichiers du client** vers `krashland.fr/repo/client/` (FileZilla).
-2. Une fois tous les transferts terminés, **le `manifest.json`** par-dessus l'ancien.
+2. Une fois tous les transferts terminés, **le `manifest.json` ET le `manifest.json.sig`** par-dessus les anciens (toujours les deux ensemble : un manifest sans sa signature est refusé par les launchers qui ont déjà vu un manifest signé).
 
 Si le manifest part en premier, les joueurs qui lancent le launcher entre les deux
 cherchent des fichiers pas encore uploadés et se prennent des erreurs 404.

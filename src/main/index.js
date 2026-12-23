@@ -3,7 +3,8 @@ import { join } from 'path'
 import fs from 'fs'
 import Store from 'electron-store'
 import { setupLogging } from './logger.js'
-import { syncGame, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles } from './gameManager.js'
+import { syncGame, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles, setSignatureRequired, wasLastManifestSigned, setSpeedLimit } from './gameManager.js'
+import { buildDiagnostic } from './diagnostic.js'
 import { launchGame } from './gameLauncher.js'
 import { fetchYoutubeVideos } from './youtube.js'
 import { setupAutoUpdate } from './autoUpdate.js'
@@ -86,7 +87,7 @@ ipcMain.on('window:maximize-toggle', () => {
 })
 
 // Liste blanche : empêche le renderer de lire/écrire des clés arbitraires via ce canal générique.
-const STORE_ALLOWED_KEYS = new Set(['game.installPath', 'game.installVerified', 'game.manifestVersion'])
+const STORE_ALLOWED_KEYS = new Set(['game.installPath', 'game.installVerified', 'game.manifestVersion', 'game.speedLimit'])
 
 ipcMain.handle('store:get', (_e, key) => {
   if (!STORE_ALLOWED_KEYS.has(key)) return undefined
@@ -103,6 +104,18 @@ ipcMain.handle('store:delete', (_e, key) => {
   return true
 })
 
+
+// Réglages réseau appliqués avant chaque opération :
+//  - limite de débit choisie par le joueur (Mo/s, 0 = illimité) ;
+//  - signature du manifest : dès qu'un manifest signé a été vu sur ce poste, la signature devient obligatoire
+//    (un pirate ne peut plus la faire « disparaître »).
+function applyNetSettings() {
+  setSpeedLimit((Number(store.get('game.speedLimit')) || 0) * 1024 * 1024)
+  setSignatureRequired(!!store.get('manifest.sigRequired'))
+}
+function rememberSignature() {
+  if (wasLastManifestSigned() && !store.get('manifest.sigRequired')) store.set('manifest.sigRequired', true)
+}
 
 let syncInProgress = false
 
@@ -155,12 +168,14 @@ ipcMain.handle('game:sync', async (event) => {
   if (!installPath) return { ok: false, error: "Dossier d'installation non défini" }
 
   syncInProgress = true
+  applyNetSettings()
   try {
     const result = await syncGame(
       installPath,
       (progress) => safeSend(event.sender, 'game:sync-progress', progress),
       (plan) => askDownloadConfirmation(event.sender, plan)
     )
+    rememberSignature()
     // Téléchargement refusé : rien n'a été installé, l'état de vérification
     // précédent reste tel quel.
     if (result.cancelled) return { ok: true, ...result }
@@ -212,6 +227,7 @@ ipcMain.handle('game:play', async () => {
 // grâce au fast-path mtime+taille de diffManifest, ne re-téléchargera que ce qui
 // a réellement changé — pas un check complet coûteux).
 ipcMain.handle('game:checkVersion', async () => {
+  applyNetSettings()
   try {
     const localVersion = store.get('game.manifestVersion')
     const installPath = store.get('game.installPath')
@@ -220,6 +236,7 @@ ipcMain.handle('game:checkVersion', async () => {
       return { ok: true, upToDate: localVersion === remoteVersion, remoteVersion, localVersion }
     }
     const q = await quickCheck(installPath, localVersion)
+    rememberSignature()
     return { ok: true, upToDate: q.upToDate, remoteVersion: q.remoteVersion, localVersion, reason: q.reason, file: q.file }
   } catch (err) {
     return { ok: false, error: err.message }
@@ -246,6 +263,22 @@ ipcMain.handle('game:deleteObsolete', (_e, files) => {
   if (!Array.isArray(files) || !files.length) return { ok: true, removed: [] }
   const removed = deleteObsoleteFiles(installPath, files)
   return { ok: true, removed }
+})
+
+// Rapport de diagnostic (texte) que le joueur copie et envoie au support
+ipcMain.handle('game:diagnostic', async () => {
+  try {
+    return { ok: true, text: await buildDiagnostic({
+      appVersion: app.getVersion(),
+      installPath: store.get('game.installPath'),
+      manifestVersion: store.get('game.manifestVersion'),
+      installVerified: store.get('game.installVerified'),
+      sigRequired: !!store.get('manifest.sigRequired'),
+      speedLimit: Number(store.get('game.speedLimit')) || 0
+    }) }
+  } catch (err) {
+    return { ok: false, error: err.message }
+  }
 })
 
 // Ouvre le dossier de logs du launcher dans l'explorateur Windows.

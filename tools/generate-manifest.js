@@ -52,7 +52,7 @@ const EXCLUDED_EXT = new Set(['.log', '.part', '.tmp'])
 function parseArgs() {
   const args = process.argv.slice(2)
   if (!args.length) {
-    console.error('Usage: node generate-manifest.js <dossier_client> [version] [--out=manifest.json] [--full] [--prev=ancien-manifest.json]')
+    console.error('Usage: node generate-manifest.js <dossier_client> [version] [--out=manifest.json] [--full] [--prev=ancien-manifest.json] [--key=cle-privee.pem]')
     process.exit(1)
   }
   const clientDir = path.resolve(args[0])
@@ -60,15 +60,17 @@ function parseArgs() {
   let out = 'manifest.json'
   let full = false
   let prev = null
+  let key = process.env.KRASH_SIGN_KEY || null
   for (const a of args.slice(1)) {
     if (a.startsWith('--out=')) out = a.slice('--out='.length)
     else if (a.startsWith('--prev=')) prev = a.slice('--prev='.length)
+    else if (a.startsWith('--key=')) key = a.slice('--key='.length)
     else if (a === '--full') full = true
     else if (!a.startsWith('--')) version = a
   }
   EXCLUDED_FILES.add(path.basename(out).toLowerCase())
   if (prev) EXCLUDED_FILES.add(path.basename(prev).toLowerCase())
-  return { clientDir, version, out, full, prev: prev || out }
+  return { clientDir, version, out, full, key, prev: prev || out }
 }
 
 // Hash en streaming : ne charge jamais le fichier entier en mémoire, donc pas
@@ -115,6 +117,29 @@ function loadPreviousIndex(prevPath) {
   }
 }
 
+function loadPreviousObsolete(prevPath) {
+  try {
+    const data = JSON.parse(fs.readFileSync(prevPath, 'utf8'))
+    return Array.isArray(data.obsolete) ? data.obsolete.filter((x) => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+// Signature Ed25519 du fichier manifest EXACTEMENT tel qu'écrit : <out>.sig (base64), à envoyer au serveur
+// avec le manifest. Le launcher la vérifie avec la clé publique embarquée (src/main/config.js).
+function signManifest(out, keyPath) {
+  if (!keyPath || !fs.existsSync(keyPath)) {
+    console.warn(`\n⚠ MANIFEST NON SIGNÉ : clé privée introuvable (${keyPath || 'aucune indiquée'}).`)
+    console.warn('  Indique-la avec --key=chemin\\manifest-signing.pem (ou la variable KRASH_SIGN_KEY).')
+    try { fs.unlinkSync(out + '.sig') } catch {}
+    return
+  }
+  const sig = crypto.sign(null, fs.readFileSync(out), crypto.createPrivateKey(fs.readFileSync(keyPath)))
+  fs.writeFileSync(out + '.sig', sig.toString('base64'))
+  console.log(`Signature écrite : ${out}.sig — à envoyer AVEC le manifest.`)
+}
+
 async function buildManifestEntries(clientDir, allFiles, prevIndex, useCache) {
   const files = []
   let done = 0
@@ -146,7 +171,7 @@ async function buildManifestEntries(clientDir, allFiles, prevIndex, useCache) {
 }
 
 async function main() {
-  const { clientDir, version, out, full, prev } = parseArgs()
+  const { clientDir, version, out, full, key, prev } = parseArgs()
 
   if (!fs.existsSync(clientDir)) {
     console.error(`Dossier introuvable : ${clientDir}`)
@@ -174,13 +199,22 @@ async function main() {
     files
   }
 
+  // La liste « obsolete » (patchs et addons à supprimer chez les joueurs) est écrite à la main dans le
+  // manifest : on la reprend de l'ancien manifest pour qu'une régénération ne l'efface pas.
+  const prevObsolete = loadPreviousObsolete(prev)
+  if (prevObsolete.length) {
+    manifest.obsolete = prevObsolete
+    console.log(`Liste « obsolete » reprise de l'ancien manifest : ${prevObsolete.length} entrée(s).`)
+  }
+
   fs.writeFileSync(out, JSON.stringify(manifest, null, 2))
+  signManifest(out, key)
 
   const sizeMB = (manifest.totalSize / 1024 / 1024).toFixed(1)
   console.log(`\nManifest généré : ${out}`)
   console.log(`  ${files.length} fichiers, ${sizeMB} Mo, version ${version}`)
   console.log(`  Hash réutilisés depuis le cache : ${reused}/${files.length}`)
-  console.log(`\nN'oublie pas d'uploader ${out} ET les fichiers du client sur ton serveur`)
+  console.log(`\nN'oublie pas d'uploader ${out} (et ${out}.sig) ET les fichiers du client sur ton serveur`)
   console.log(`à l'URL configurée dans launcher/src/main/config.js (MANIFEST_URL).`)
 }
 

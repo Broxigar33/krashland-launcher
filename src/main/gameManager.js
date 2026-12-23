@@ -8,7 +8,7 @@ import { exec as execCb, spawn } from 'child_process'
 import axios from 'axios'
 import config from './config.js'
 
-const { MANIFEST_URL, MANIFEST_FALLBACK_URL, REALMLIST, REALMLIST_LOCALE, CONFIRM_THRESHOLD_BYTES } = config
+const { MANIFEST_URL, MANIFEST_FALLBACK_URL, REALMLIST, REALMLIST_LOCALE, CONFIRM_THRESHOLD_BYTES, MANIFEST_PUBLIC_KEY, DOWNLOAD_CONNECTIONS, SEGMENT_MIN_BYTES } = config
 
 /**
  * Gère la vérification et le téléchargement des fichiers du client WoW.
@@ -55,15 +55,59 @@ function sanitizeManifest(manifest) {
   return { ...manifest, files, fileCount: files.length }
 }
 
+// ── Signature du manifest ───────────────────────────────────────────────────
+// Le manifest liste tous les fichiers du jeu avec leur sha256 : qui contrôle le manifest contrôle ce que
+// reçoivent les joueurs. Il est donc signé (Ed25519) à la génération (tools/generate-manifest.js) : le fichier
+// manifest.json.sig est vérifié ici avec la clé publique embarquée dans le launcher.
+//  - signature présente et valide  -> accepté, et le launcher exigera désormais toujours une signature ;
+//  - signature présente mais fausse -> refusé (fichier altéré ou clé différente) ;
+//  - signature absente             -> accepté tant que ce poste n'a jamais vu de manifest signé (période de
+//    transition), refusé ensuite : un pirate ne peut pas simplement retirer le fichier .sig.
+let sigRequired = false
+let lastManifestSigned = false
+
+export function setSignatureRequired(v) { sigRequired = !!v }
+export function wasLastManifestSigned() { return lastManifestSigned }
+
+async function fetchManifestFrom(url) {
+  const { data } = await axios.get(url, { timeout: 15000, responseType: 'arraybuffer' })
+  const raw = Buffer.from(data)
+
+  let sig = null
+  try {
+    const r = await axios.get(url + '.sig', { timeout: 10000, responseType: 'text', transformResponse: [(d) => d] })
+    const txt = String(r.data || '').trim()
+    // Une signature Ed25519 fait 64 octets (88 caractères en base64). Autre chose (page d'erreur HTML d'un
+    // serveur qui répond 200 à tout…) = pas de signature.
+    if (/^[A-Za-z0-9+/]{86}==$/.test(txt)) sig = txt
+  } catch (err) {
+    if (err.response?.status !== 404 && sigRequired) {
+      throw new Error(`Impossible de vérifier la signature du manifest (${err.message})`)
+    }
+  }
+
+  if (sig) {
+    let ok = false
+    try { ok = crypto.verify(null, raw, MANIFEST_PUBLIC_KEY, Buffer.from(sig, 'base64')) } catch {}
+    if (!ok) throw new Error('Signature du manifest invalide : mise à jour refusée par sécurité. Réessaie plus tard ou préviens un administrateur.')
+    lastManifestSigned = true
+  } else {
+    lastManifestSigned = false
+    if (sigRequired) throw new Error('Le manifest du serveur n\'est pas signé : mise à jour refusée par sécurité. Préviens un administrateur.')
+    console.warn('[sync] manifest non signé (accepté : période de transition)')
+  }
+
+  return sanitizeManifest(JSON.parse(raw.toString('utf8')))
+}
+
 export async function fetchManifest() {
   try {
-    const { data } = await axios.get(MANIFEST_URL, { timeout: 15000 })
-    return sanitizeManifest(data)
+    return await fetchManifestFrom(MANIFEST_URL)
   } catch (err) {
-    if (!MANIFEST_FALLBACK_URL) throw err
+    // Une signature invalide ou manquante n'est jamais « contournée » par le serveur de secours
+    if (!MANIFEST_FALLBACK_URL || /signature|signé/i.test(err.message)) throw err
     console.warn(`[sync] manifest primaire KO (${err.message}) — tentative sur le serveur de secours`)
-    const { data } = await axios.get(MANIFEST_FALLBACK_URL, { timeout: 15000 })
-    return sanitizeManifest(data)
+    return await fetchManifestFrom(MANIFEST_FALLBACK_URL)
   }
 }
 
@@ -287,7 +331,7 @@ function sizeOf(p) {
  * (reprise comprise), pas un delta : la progression reste juste même quand une
  * tentative échoue et repart, sans avoir à soustraire quoi que ce soit.
  */
-function downloadFileOnce(url, destPath, onBytes, onFinalize, expectedHash, expectedSize) {
+function downloadFileSingle(url, destPath, onBytes, onFinalize, expectedHash, expectedSize) {
   return new Promise((resolve, reject) => {
     fs.mkdirSync(path.dirname(destPath), { recursive: true })
 
@@ -380,6 +424,7 @@ function downloadFileOnce(url, destPath, onBytes, onFinalize, expectedHash, expe
         received += chunk.length
         onBytes?.(received)
         resetStall() // réinitialise le timer tant que des données arrivent
+        throttle(res, chunk.length)
       })
       res.pipe(fileStream)
 
@@ -401,42 +446,173 @@ function downloadFileOnce(url, destPath, onBytes, onFinalize, expectedHash, expe
         // close() avec callback : garantit que le handle source est libéré
         // avant qu'on commence à lire le fichier pour le copier.
         fileStream.close(() => {
-          // Notifie l'UI que le DL est terminé et qu'on écrit sur le disque.
-          // safeCopyFile peut prendre plusieurs secondes sur un gros MPQ.
-          onFinalize?.()
-          console.log(`[sync] écriture : ${path.basename(destPath)}`)
-          safeCopyFile(tmpPath, destPath)
-            .then(async () => {
-              // Vérification SHA256 post-écriture : détecte les corruptions réseau
-              // (bit-flip, téléchargement tronqué) avant que le joueur tente de jouer.
-              // En cas de mismatch, on supprime le fichier ET le .part, puis on throw →
-              // downloadFile() retentera un téléchargement complet.
-              if (expectedHash) {
-                try {
-                  const writtenHash = await sha256File(destPath)
-                  if (writtenHash !== expectedHash) {
-                    console.warn(`[sync] SHA256 KO : ${path.basename(destPath)} — corrompu, sera retéléchargé`)
-                    try { fs.unlinkSync(destPath) } catch {}
-                    fs.unlink(tmpPath, () => {})
-                    reject(new Error(`Fichier corrompu : ${path.basename(destPath)} (sha256 mismatch)`))
-                    return
-                  }
-                  console.log(`[sync] SHA256 OK : ${path.basename(destPath)}`)
-                } catch (hashErr) {
-                  reject(hashErr)
-                  return
-                }
-              }
-              fs.unlink(tmpPath, () => {})
-              resolve()
-            })
-            .catch((copyErr) => reject(copyErr))
+          finalizeFile(tmpPath, destPath, expectedHash, onFinalize).then(resolve, reject)
         })
       })
     })
 
     req.on('error', (err) => failed(err))
   })
+}
+
+// ── Limite de débit (option du joueur) ──────────────────────────────────────
+// 0 = illimité. Partagée par tous les flux : on espace la lecture des données reçues.
+let speedLimitBps = 0
+let throttleAt = 0
+export function setSpeedLimit(bytesPerSec) { speedLimitBps = Math.max(0, Number(bytesPerSec) || 0) }
+function throttle(res, n) {
+  if (!speedLimitBps) return
+  const now = Date.now()
+  throttleAt = Math.max(throttleAt, now) + (n / speedLimitBps) * 1000
+  const wait = throttleAt - now
+  if (wait > 25) {
+    res.pause()
+    setTimeout(() => res.resume(), wait)
+  }
+}
+
+/**
+ * Fin d'un téléchargement : copie du .part vers la destination puis contrôle sha256.
+ * Commun au téléchargement simple et au téléchargement en plusieurs flux.
+ */
+async function finalizeFile(tmpPath, destPath, expectedHash, onFinalize) {
+  // Notifie l'UI que le DL est terminé et qu'on écrit sur le disque.
+  // safeCopyFile peut prendre plusieurs secondes sur un gros MPQ.
+  onFinalize?.()
+  console.log(`[sync] écriture : ${path.basename(destPath)}`)
+  await safeCopyFile(tmpPath, destPath)
+  // Vérification SHA256 post-écriture : détecte les corruptions réseau avant que le joueur tente de jouer.
+  // En cas de mismatch, on supprime le fichier ET le .part (et l'état segmenté), puis on throw →
+  // downloadFile() retentera un téléchargement complet.
+  if (expectedHash) {
+    const writtenHash = await sha256File(destPath)
+    if (writtenHash !== expectedHash) {
+      console.warn(`[sync] SHA256 KO : ${path.basename(destPath)} — corrompu, sera retéléchargé`)
+      try { fs.unlinkSync(destPath) } catch {}
+      fs.unlink(tmpPath, () => {})
+      fs.unlink(tmpPath + '.json', () => {})
+      throw new Error(`Fichier corrompu : ${path.basename(destPath)} (sha256 mismatch)`)
+    }
+    console.log(`[sync] SHA256 OK : ${path.basename(destPath)}`)
+  }
+  fs.unlink(tmpPath, () => {})
+  fs.unlink(tmpPath + '.json', () => {})
+}
+
+/**
+ * Téléchargement en plusieurs flux (HTTP Range) pour les gros fichiers : N connexions en parallèle, chacune
+ * écrit sa tranche à sa place dans un fichier pré-alloué. L'avancement de chaque tranche est mémorisé dans
+ * <tmp>.json : une coupure (ou la fermeture du launcher) reprend là où chaque tranche s'était arrêtée.
+ * Si le serveur ne gère pas Range, l'erreur NO_RANGE fait basculer sur le téléchargement simple.
+ */
+function downloadSegmented(url, tmpPath, onBytes, expectedSize, conns) {
+  return new Promise((resolve, reject) => {
+    const statePath = tmpPath + '.json'
+    const segLen = Math.ceil(expectedSize / conns)
+    let doneBytes = new Array(conns).fill(0)
+    try {
+      const st = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+      if (st.size === expectedSize && st.n === conns && fs.existsSync(tmpPath) && sizeOf(tmpPath) === expectedSize) doneBytes = st.done
+    } catch {}
+    if (doneBytes.every((d) => d === 0)) {
+      try { fs.unlinkSync(tmpPath) } catch {}
+    }
+    const fd = fs.openSync(tmpPath, fs.existsSync(tmpPath) ? 'r+' : 'w+')
+    if (sizeOf(tmpPath) !== expectedSize) fs.ftruncateSync(fd, expectedSize)
+
+    const segStart = (i) => i * segLen
+    const segEnd = (i) => Math.min((i + 1) * segLen, expectedSize) - 1
+    const total = () => doneBytes.reduce((a, b) => a + b, 0)
+    const saveState = () => { try { fs.writeFileSync(statePath, JSON.stringify({ size: expectedSize, n: conns, done: doneBytes })) } catch {} }
+    const saveTimer = setInterval(saveState, 2000)
+
+    let finished = false
+    const reqs = []
+    const stop = (err) => {
+      if (finished) return
+      finished = true
+      clearInterval(saveTimer)
+      reqs.forEach((r) => r.destroy())
+      saveState()
+      try { fs.closeSync(fd) } catch {}
+      err ? reject(err) : resolve()
+    }
+
+    let remaining = 0
+    for (let i = 0; i < conns; i++) {
+      const start = segStart(i) + doneBytes[i]
+      const end = segEnd(i)
+      if (start > end) continue
+      remaining++
+      const client = url.startsWith('https') ? https : http
+      let stall = null
+      let pos = start
+      const arm = () => {
+        if (stall) clearTimeout(stall)
+        stall = setTimeout(() => req.destroy(new Error(`Timeout : aucune donnée reçue depuis ${STALL_TIMEOUT_MS / 1000}s`)), STALL_TIMEOUT_MS)
+      }
+      const req = client.get(url, { headers: { Range: `bytes=${start}-${end}` } }, (res) => {
+        if (res.statusCode !== 206) {
+          res.resume()
+          const e = new Error(res.statusCode === 200 ? 'Le serveur ne gère pas les téléchargements en plusieurs flux' : `HTTP ${res.statusCode} pour ${url}`)
+          if (res.statusCode === 200) e.code = 'NO_RANGE'
+          return stop(e)
+        }
+        arm()
+        res.on('data', (chunk) => {
+          if (finished) return
+          arm()
+          // Écriture synchrone à la bonne position : simple et sans risque de tranches qui se chevauchent
+          // (chunks de ~64 Ko, négligeable devant le débit réseau).
+          try { fs.writeSync(fd, chunk, 0, chunk.length, pos) } catch (e) { return stop(e) }
+          pos += chunk.length
+          doneBytes[i] += chunk.length
+          onBytes?.(total())
+          throttle(res, chunk.length)
+        })
+        res.on('error', (e) => stop(e))
+        res.on('close', () => { if (!finished && pos !== end + 1) stop(new Error(`Connexion coupée (tranche ${i + 1}/${conns})`)) })
+        res.on('end', () => {
+          if (stall) clearTimeout(stall)
+          if (pos !== end + 1) return stop(new Error(`Tranche ${i + 1}/${conns} incomplète (${pos - segStart(i)}/${end - segStart(i) + 1} octets)`))
+          if (--remaining === 0) { stop(null) }
+        })
+      })
+      req.on('error', (e) => stop(e))
+      reqs.push(req)
+      arm()
+    }
+    if (remaining === 0) stop(null)
+  })
+}
+
+/**
+ * Télécharge une fois : en plusieurs flux pour les gros fichiers, en un seul flux (avec reprise) sinon.
+ */
+async function downloadFileOnce(url, destPath, onBytes, onFinalize, expectedHash, expectedSize) {
+  if (DOWNLOAD_CONNECTIONS > 1 && expectedSize && expectedSize >= SEGMENT_MIN_BYTES && !segmentedDisabled.has(url)) {
+    const tmpPath = tmpPathFor(url, expectedHash) + '.seg'
+    fs.mkdirSync(path.dirname(destPath), { recursive: true })
+    try {
+      await downloadSegmented(url, tmpPath, onBytes, expectedSize, DOWNLOAD_CONNECTIONS)
+    } catch (err) {
+      if (err.code === 'NO_RANGE') {
+        console.warn(`[sync] plusieurs flux refusés par le serveur pour ${path.basename(destPath)} : téléchargement simple`)
+        segmentedDisabled.add(url)
+        try { fs.unlinkSync(tmpPath) } catch {}
+        try { fs.unlinkSync(tmpPath + '.json') } catch {}
+        return downloadFileSingle(url, destPath, onBytes, onFinalize, expectedHash, expectedSize)
+      }
+      throw err
+    }
+    return finalizeFile(tmpPath, destPath, expectedHash, onFinalize)
+  }
+  return downloadFileSingle(url, destPath, onBytes, onFinalize, expectedHash, expectedSize)
+}
+const segmentedDisabled = new Set()
+// Octets déjà présents d'un téléchargement en plusieurs flux (pour recaler la barre après un échec)
+function segmentedProgress(tmpPath) {
+  try { return JSON.parse(fs.readFileSync(tmpPath + '.json', 'utf8')).done.reduce((a, b) => a + b, 0) } catch { return 0 }
 }
 
 const MAX_RETRIES = 5
@@ -466,7 +642,7 @@ async function downloadFile(url, destPath, onBytes, onRetry, fileLabel, onFinali
       lastErr = err
       console.warn(`[sync] échec ${attempt}/${MAX_RETRIES} sur ${fileLabel} : ${err.message}`)
       // La progression repart de ce qui est réellement sur le disque, pas de zéro.
-      onBytes?.(sizeOf(tmpPathFor(url, expectedHash)))
+      onBytes?.(Math.max(sizeOf(tmpPathFor(url, expectedHash)), segmentedProgress(tmpPathFor(url, expectedHash) + '.seg')))
       if (attempt < MAX_RETRIES) {
         onRetry?.({ file: fileLabel, attempt: attempt + 1, maxAttempts: MAX_RETRIES, error: err.message })
         await wait(RETRY_DELAY_MS * attempt)
@@ -815,3 +991,6 @@ export async function syncGame(installPath, onProgress, confirmDownload) {
   onProgress?.({ phase: 'ready' })
   return { updated: toDownload.length, retired, version: manifest.version, manifestFiles: manifest.files.map(f => f.path) }
 }
+
+// Exposé pour les tests uniquement
+export { downloadFile as _downloadFile }

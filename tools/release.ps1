@@ -44,7 +44,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "electron-builder a echoue (code $LASTEXITCODE)" }
   Write-Host ""
   Write-Host "Release v$version publiee." -ForegroundColor Green
-  Write-Host "https://github.com/ZKYXYKZ/krashland-launcher/releases/tag/v$version"
+  Write-Host "https://github.com/Broxigar33/krashland-launcher/releases/tag/v$version"
 } finally {
   # Le token ne survit pas a ce process, mais on nettoie quand meme.
   Remove-Item Env:\GH_TOKEN -ErrorAction SilentlyContinue

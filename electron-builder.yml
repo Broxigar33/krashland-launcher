@@ -39,7 +39,7 @@ nsis:
 
 publish:
   provider: github
-  owner: ZKYXYKZ
+  owner: Broxigar33
   repo: krashland-launcher
   private: false
   releaseType: release

@@ -117,6 +117,16 @@
         <button v-if="installPath && !obsoleteFiles.length" class="btn btn-outline btn-recheck" @click="checkObsolete" style="margin-top:.5rem">
           🔍 Rechercher des fichiers obsolètes
         </button>
+        <label class="field" style="margin-top:1rem">
+          <span>Limite de vitesse de téléchargement</span>
+          <select class="input" v-model.number="speedLimit" @change="saveSpeedLimit">
+            <option :value="0">Illimitée</option>
+            <option v-for="n in [1, 2, 5, 10, 20, 50]" :key="n" :value="n">{{ n }} Mo/s</option>
+          </select>
+        </label>
+        <button class="btn btn-outline btn-recheck" @click="copyDiagnostic" style="margin-top:.5rem">
+          {{ diagnosticMsg || '🩺 Copier le diagnostic (en cas de problème)' }}
+        </button>
         <button class="btn btn-outline btn-recheck" @click="openLogs" style="margin-top:.5rem">
           📁 Voir les logs
         </button>
@@ -131,6 +141,7 @@
           <span class="status-dot" :class="statusClass" />
           {{ statusLabel }}
         </div>
+        <div v-if="launchError" class="launch-error">{{ launchError }}</div>
         <div v-if="gameStatus === 'downloading'" class="progress-track">
           <div class="progress-fill" :style="{ width: progressPercent + '%' }" />
         </div>
@@ -158,6 +169,7 @@ const newsLoading = ref(false)
 const newsError = ref('')
 const installPath = ref('')
 const syncError = ref('')
+const launchError = ref('')
 // Résolue dynamiquement via IPC (config:get) — reflète KRASH_API_URL côté main
 // process, donc reste cohérente avec le reste du launcher (auth, sync, play)
 // même en test local (sinon le fetch news tapait toujours krashland.fr en prod).
@@ -175,7 +187,6 @@ const finalizingTotal = ref(0)
 const obsoleteFiles = ref([])
 const etaSeconds = ref(null)
 const serverOnline = ref(null) // null = chargement, true = en ligne, false = hors ligne
-const serverPlayers = ref(0)
 const plan = ref({ totalBytes: 0, fileCount: 0 })
 
 let removeProgressListener = null
@@ -183,7 +194,7 @@ let removeConfirmListener = null
 let contentUpdateInterval = null
 let serverPollInterval = null
 
-const SERVER_POLL_INTERVAL_MS = 30 * 1000
+const SERVER_POLL_INTERVAL_MS = 60 * 1000
 
 // Intervalle du check auto de contenu (manifest jeu) tant que le launcher reste ouvert.
 const CONTENT_UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000
@@ -237,8 +248,7 @@ const serverDotClass = computed(() => {
 const serverStatusText = computed(() => {
   if (serverOnline.value === null) return 'Serveur...'
   if (!serverOnline.value) return 'Serveur hors ligne'
-  const n = serverPlayers.value
-  return `${n} joueur${n !== 1 ? 's' : ''} en ligne`
+  return 'Serveur en ligne'
 })
 
 const statusClass = computed(() => ({
@@ -302,13 +312,37 @@ function declineDownload() {
 function openExternal(url) { window.open(url, '_blank') }
 function openLogs() { window.krash.game.openLogs() }
 
+const speedLimit = ref(0)
+const diagnosticMsg = ref('')
+async function saveSpeedLimit() {
+  await window.krash.store.set('game.speedLimit', Number(speedLimit.value) || 0)
+}
+// Rapport à coller sur le Discord : versions, patchs présents, état du serveur… (aucune donnée personnelle)
+async function copyDiagnostic() {
+  diagnosticMsg.value = 'Analyse en cours…'
+  const res = await window.krash.game.diagnostic()
+  if (!res.ok) { diagnosticMsg.value = '❌ ' + (res.error || 'Diagnostic impossible'); return setTimeout(() => (diagnosticMsg.value = ''), 4000) }
+  try {
+    await navigator.clipboard.writeText(res.text)
+    diagnosticMsg.value = '✅ Diagnostic copié : colle-le sur le Discord'
+  } catch {
+    diagnosticMsg.value = '❌ Copie impossible'
+  }
+  setTimeout(() => (diagnosticMsg.value = ''), 5000)
+}
+
 async function fetchServerStats() {
   try {
-    const res = await fetch(`${apiBaseUrl.value}/stats`)
+    // /status teste réellement le serveur de jeu. Repli sur /stats tant que le site n'a pas la nouvelle route.
+    let res = await fetch(`${apiBaseUrl.value}/status`)
+    if (res.status === 404) {
+      res = await fetch(`${apiBaseUrl.value}/stats`)
+      if (!res.ok) throw new Error()
+      serverOnline.value = true
+      return
+    }
     if (!res.ok) throw new Error()
-    const data = await res.json()
-    serverPlayers.value = data.online ?? 0
-    serverOnline.value = true
+    serverOnline.value = !!(await res.json()).online
   } catch {
     serverOnline.value = false
   }
@@ -382,20 +416,18 @@ async function play() {
     return
   }
   syncError.value = ''
+  launchError.value = ''
   gameStatus.value = 'launching'
 
   const res = await window.krash.game.play()
 
-  if (res.ok) {
-    gameStatus.value = 'ready'
-    return
-  }
-
-  gameStatus.value = 'error'
-  syncError.value = res.error || 'Erreur de lancement'
+  gameStatus.value = 'ready'
+  // Échec de démarrage du jeu : on reste prêt à rejouer (pas de nouvelle synchro) et on explique pourquoi
+  if (!res.ok) launchError.value = res.error || 'Le jeu ne s\'est pas lancé'
 }
 
 onMounted(async () => {
+  speedLimit.value = Number(await window.krash.store.get('game.speedLimit')) || 0
   const cfg = await window.krash.config.get()
   apiBaseUrl.value = cfg.apiBaseUrl
   websiteUrl.value = cfg.websiteUrl
@@ -586,6 +618,7 @@ onUnmounted(() => {
 .btn-recheck { margin-top: 1.25rem; font-size: .78rem; padding: .55rem 1rem; letter-spacing: 0; text-transform: none; }
 .btn-danger { color: #cc6d6d; border-color: #cc6d6d44; }
 .btn-danger:hover { background: #cc6d6d22; color: #e08080; }
+.launch-error { margin-top: .4rem; max-width: 520px; font-size: .78rem; line-height: 1.35; color: #e08a8a; }
 .obsolete-section { margin-top: 1.25rem; padding: .75rem 1rem; border: 1px solid #cc6d6d44; border-radius: var(--radius); background: rgba(204,109,109,.06); }
 .obsolete-notice { font-size: .8rem; color: #cc6d6d; margin: 0 0 .5rem; }
 .obsolete-list { margin: 0 0 .75rem 1rem; padding: 0; font-size: .75rem; color: var(--text-muted); list-style: disc; }

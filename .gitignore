@@ -6,3 +6,7 @@ dist/
 *.bat
 .krashland-gh-token
 *.token
+
+# Le manifest est généré par tools/generate-manifest.js puis envoyé sur le serveur : on ne le garde pas dans le dépôt
+/manifest.json
+/manifest.json.sig
