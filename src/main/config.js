@@ -48,6 +48,10 @@ MCowBQYDK2VwAyEAz7VAm5EFq2ErzTuQneKSwrdlLibdpZGtI8Z9+IE+sbw=
   DISCORD_URL: 'https://discord.gg/MfWpPBDCcm',
   VOTE_URL: 'https://serveur-prive.net/world-of-warcraft/krashland/vote',
   YOUTUBE_URL: 'https://www.youtube.com/@Krashland',
+  // Réseaux sociaux : un lien vide n'est pas affiché dans le launcher.
+  INSTAGRAM_URL: process.env.KRASH_INSTAGRAM_URL || '',
+  FACEBOOK_URL: process.env.KRASH_FACEBOOK_URL || '',
+  TWITCH_URL: process.env.KRASH_TWITCH_URL || '',
   // Identifiant technique de la chaîne (UC...) : laissé à null, il est lu automatiquement
   // depuis la page @Krashland au premier affichage de la rubrique Vidéos.
   YOUTUBE_CHANNEL_ID: null,

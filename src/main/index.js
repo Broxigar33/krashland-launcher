@@ -74,6 +74,9 @@ ipcMain.handle('config:get', () => ({
   discordUrl: config.DISCORD_URL,
   voteUrl: config.VOTE_URL,
   youtubeUrl: config.YOUTUBE_URL,
+  instagramUrl: config.INSTAGRAM_URL,
+  facebookUrl: config.FACEBOOK_URL,
+  twitchUrl: config.TWITCH_URL,
   appVersion: app.getVersion()
 }))
 

@@ -22,6 +22,10 @@
         <a class="ext-link" @click="openExternal(websiteUrl)">🌐 Site web</a>
         <a class="ext-link" @click="openExternal(discordUrl)">💬 Discord</a>
         <a class="ext-link" @click="openExternal(voteUrl)">🗳️ Voter</a>
+        <a v-if="youtubeUrl" class="ext-link" @click="openExternal(youtubeUrl)">▶️ YouTube</a>
+        <a v-if="instagramUrl" class="ext-link" @click="openExternal(instagramUrl)">📷 Instagram</a>
+        <a v-if="facebookUrl" class="ext-link" @click="openExternal(facebookUrl)">👍 Facebook</a>
+        <a v-if="twitchUrl" class="ext-link" @click="openExternal(twitchUrl)">🎮 Twitch</a>
       </div>
     </aside>
 
@@ -230,6 +234,9 @@ const CONTENT_UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000
 const websiteUrl = ref('')
 const discordUrl = ref('')
 const voteUrl = ref('')
+const instagramUrl = ref('')
+const facebookUrl = ref('')
+const twitchUrl = ref('')
 const youtubeUrl = ref('https://www.youtube.com/@Krashland')
 
 // Rubrique Vidéos (flux YouTube de la chaîne, lu par le process main)
@@ -498,6 +505,9 @@ onMounted(async () => {
   discordUrl.value = cfg.discordUrl
   voteUrl.value = cfg.voteUrl
   if (cfg.youtubeUrl) youtubeUrl.value = cfg.youtubeUrl
+  instagramUrl.value = cfg.instagramUrl || ''
+  facebookUrl.value = cfg.facebookUrl || ''
+  twitchUrl.value = cfg.twitchUrl || ''
 
   // Rubrique par défaut : les vidéos YouTube
   loadVideos()
