@@ -148,6 +148,9 @@ export async function fetchManifestVersion() {
 // reste prudent pour les configs modestes visées par le serveur.
 const DIFF_CONCURRENCY = 5
 
+// Fichiers dont le manifest ne donne pas d'empreinte (contrôlés sur la taille seulement) : remis à zéro à chaque diffManifest
+let unverifiedFiles = []
+
 async function checkSingleFile(installPath, file, strict = false) {
   const localPath = path.join(installPath, file.path)
 
@@ -160,6 +163,14 @@ async function checkSingleFile(installPath, file, strict = false) {
   if (stat.size !== file.size) {
     console.log(`[sync] TAILLE  : ${file.path} (local=${stat.size} manifest=${file.size})`)
     return true
+  }
+
+  // Le manifest ne fournit pas d'empreinte (sha256 vide : cas des très gros patchs) : le contenu ne peut pas être
+  // comparé, seule la taille (déjà bonne ici) est contrôlable. Sans ce cas, un hash comparé à « vide » donnait
+  // toujours « fichier abîmé » et proposait de retélécharger des dizaines de Go inutilement.
+  if (!file.sha256) {
+    unverifiedFiles.push(file.path)
+    return false
   }
 
   const localMtime = Math.floor(stat.mtimeMs / 1000)
@@ -210,6 +221,7 @@ async function checkSingleFile(installPath, file, strict = false) {
  */
 export async function diffManifest(installPath, manifest, onProgress, strict = false, concurrencyOverride = 0) {
   const toDownload = []
+  unverifiedFiles = []
   let checked = 0
   let checkedBytes = 0
   const allBytes = manifest.files.reduce((a, f) => a + f.size, 0)
@@ -239,7 +251,8 @@ export async function diffManifest(installPath, manifest, onProgress, strict = f
 
   return {
     toDownload,
-    totalBytes: toDownload.reduce((sum, f) => sum + f.size, 0)
+    totalBytes: toDownload.reduce((sum, f) => sum + f.size, 0),
+    unverified: unverifiedFiles.slice()
   }
 }
 

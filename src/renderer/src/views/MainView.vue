@@ -151,7 +151,10 @@
             🔍 Vérification complète des fichiers en arrière-plan ({{ verify.checked }}/{{ verify.total }}<template v-if="verify.etaSeconds"> — environ {{ Math.max(1, Math.round(verify.etaSeconds / 60)) }} min</template>).
             Tu peux jouer : le launcher se fermera ensuite.
           </template>
-          <template v-else-if="verify.phase === 'ok'">✅ Tous les fichiers du jeu sont intacts. Le launcher va se fermer.</template>
+          <template v-else-if="verify.phase === 'ok'">
+            ✅ Tous les fichiers du jeu sont intacts. Le launcher va se fermer.
+            <span v-if="verify.unverified">({{ verify.unverified }} très gros patch{{ verify.unverified > 1 ? 's' : '' }} contrôlé{{ verify.unverified > 1 ? 's' : '' }} sur leur taille seulement : le serveur ne fournit pas leur empreinte.)</span>
+          </template>
           <template v-else-if="verify.phase === 'problem'">
             ⚠ {{ verify.count }} fichier{{ verify.count > 1 ? 's' : '' }} du jeu {{ verify.count > 1 ? 'sont' : 'est' }} abîmé{{ verify.count > 1 ? 's' : '' }} ou périmé{{ verify.count > 1 ? 's' : '' }}
             ({{ formatSize(verify.totalBytes) }} à retélécharger) : {{ verify.files.join(', ') }}{{ verify.count > verify.files.length ? '…' : '' }}.

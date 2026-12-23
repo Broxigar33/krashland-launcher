@@ -141,7 +141,7 @@ async function verifyInBackground(installPath, sender) {
     const manifest = await fetchManifest()
     rememberSignature()
     send({ phase: 'running', checked: 0, total: manifest.files.length })
-    const { toDownload, totalBytes } = await diffManifest(
+    const { toDownload, totalBytes, unverified } = await diffManifest(
       installPath, manifest,
       (p) => send({ phase: 'running', checked: p.checked, total: p.total, etaSeconds: p.etaSeconds }),
       true, 1
@@ -149,7 +149,7 @@ async function verifyInBackground(installPath, sender) {
     if (!toDownload.length) {
       store.set('verify.strictDone', STRICT_VERIFY_VERSION)
       store.delete('verify.strictBad')
-      send({ phase: 'ok' })
+      send({ phase: 'ok', unverified: unverified?.length || 0 })
       setTimeout(() => mainWindow?.close(), 5000)
     } else {
       store.set('verify.strictBad', toDownload.map((f) => f.path))
