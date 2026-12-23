@@ -380,7 +380,7 @@ async function deleteObsolete() {
 // uniquement depuis l'onboarding ou via le bouton "Vérifier les fichiers" dans
 // Options, jamais automatiquement à chaque ouverture du launcher (trop lent pour
 // les joueurs avec un disque/PC modeste : on fait confiance à l'état déjà vérifié).
-async function runSync() {
+async function runSync(opts) {
   if (!installPath.value) {
     gameStatus.value = 'no-path'
     return
@@ -390,7 +390,7 @@ async function runSync() {
   downloadedBytes.value = 0
   totalBytes.value = 0
 
-  const res = await window.krash.game.sync()
+  const res = await window.krash.game.sync(opts)
   if (res.cancelled) {
     // Le joueur a repoussé le téléchargement : on garde le volume à l'écran et
     // le bouton reste sur TÉLÉCHARGER, il décidera quand il voudra.
@@ -401,6 +401,7 @@ async function runSync() {
     gameStatus.value = 'error'
     syncError.value = res.error || 'Erreur inconnue'
   }
+  return res
 }
 
 function onOnboardingDone() {
@@ -423,6 +424,13 @@ async function play() {
   const res = await window.krash.game.play()
 
   gameStatus.value = 'ready'
+  // Premier lancement de cette version : vérification complète des fichiers avant de jouer. Tout est bon ->
+  // le jeu démarre et le launcher se ferme ; sinon les mises à jour sont proposées (puis le jeu démarre).
+  if (!res.ok && res.needsStrict) {
+    const sync = await runSync({ strict: true })
+    if (sync?.ok && !sync.cancelled) await play()
+    return
+  }
   // Fichiers à mettre à jour avant de jouer : on lance la synchro au lieu du jeu
   if (!res.ok && res.needsSync) { await runSync(); return }
   // Échec de démarrage du jeu : on reste prêt à rejouer (pas de nouvelle synchro) et on explique pourquoi

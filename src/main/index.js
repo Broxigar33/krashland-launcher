@@ -117,6 +117,11 @@ function rememberSignature() {
   if (wasLastManifestSigned() && !store.get('manifest.sigRequired')) store.set('manifest.sigRequired', true)
 }
 
+// Une vérification complète (lecture et hash de tous les fichiers) est exigée UNE fois par version de ce
+// numéro, avant le premier lancement du jeu : elle repère les patchs tronqués ou abîmés laissés par d'anciennes
+// mises à jour (cause d'objets rétroportés mal affichés). Changer ce numéro la redemande à tous les joueurs.
+const STRICT_VERIFY_VERSION = '1.0.9'
+
 let syncInProgress = false
 
 /**
@@ -162,7 +167,7 @@ ipcMain.handle('game:chooseFolder', async () => {
 // game:sync effectue toujours le check complet (1491 fichiers et plus) — appelé
 // uniquement lors du premier lancement (onboarding) ou via le bouton "Vérifier les
 // fichiers" dans les Options, jamais automatiquement à chaque démarrage du launcher.
-ipcMain.handle('game:sync', async (event) => {
+ipcMain.handle('game:sync', async (event, opts) => {
   if (syncInProgress) return { ok: false, error: 'Synchronisation déjà en cours' }
   const installPath = store.get('game.installPath')
   if (!installPath) return { ok: false, error: "Dossier d'installation non défini" }
@@ -173,7 +178,8 @@ ipcMain.handle('game:sync', async (event) => {
     const result = await syncGame(
       installPath,
       (progress) => safeSend(event.sender, 'game:sync-progress', progress),
-      (plan) => askDownloadConfirmation(event.sender, plan)
+      (plan) => askDownloadConfirmation(event.sender, plan),
+      { strict: !!opts?.strict }
     )
     rememberSignature()
     // Téléchargement refusé : rien n'a été installé, l'état de vérification
@@ -181,6 +187,10 @@ ipcMain.handle('game:sync', async (event) => {
     if (result.cancelled) return { ok: true, ...result }
 
     store.set('game.installVerified', true)
+    // Vérification stricte terminée (ou installation toute neuve, déjà intégralement contrôlée par hash)
+    if (opts?.strict || (result.manifestFiles && result.updated >= result.manifestFiles.length)) {
+      store.set('verify.strictDone', STRICT_VERIFY_VERSION)
+    }
     if (result.version) store.set('game.manifestVersion', result.version)
     if (result.manifestFiles) {
       // On garde l'ancien manifest en "prev" pour que le bouton "Nettoyer" dans

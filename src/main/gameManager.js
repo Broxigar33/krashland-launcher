@@ -148,7 +148,7 @@ export async function fetchManifestVersion() {
 // reste prudent pour les configs modestes visées par le serveur.
 const DIFF_CONCURRENCY = 5
 
-async function checkSingleFile(installPath, file) {
+async function checkSingleFile(installPath, file, strict = false) {
   const localPath = path.join(installPath, file.path)
 
   if (!fs.existsSync(localPath)) {
@@ -163,7 +163,7 @@ async function checkSingleFile(installPath, file) {
   }
 
   const localMtime = Math.floor(stat.mtimeMs / 1000)
-  if (file.mtime && localMtime === file.mtime) {
+  if (!strict && file.mtime && localMtime === file.mtime) {
     // Taille + date identiques : on fait confiance sans relire le fichier
     return false
   }
@@ -208,16 +208,22 @@ async function checkSingleFile(installPath, file) {
  * parallèle, le temps total se rapproche du fichier le plus lent du lot plutôt
  * que de leur somme.
  */
-export async function diffManifest(installPath, manifest, onProgress) {
+export async function diffManifest(installPath, manifest, onProgress, strict = false) {
   const toDownload = []
   let checked = 0
+  let checkedBytes = 0
+  const allBytes = manifest.files.reduce((a, f) => a + f.size, 0)
   const startTime = Date.now()
+  // Vérification stricte : chaque fichier est relu en entier (sha256), sans se fier aux dates.
+  // Moins de fichiers à la fois pour ne pas faire s'étrangler un disque dur mécanique.
+  const concurrency = strict ? 3 : DIFF_CONCURRENCY
 
-  for (let i = 0; i < manifest.files.length; i += DIFF_CONCURRENCY) {
-    const batch = manifest.files.slice(i, i + DIFF_CONCURRENCY)
+  for (let i = 0; i < manifest.files.length; i += concurrency) {
+    const batch = manifest.files.slice(i, i + concurrency)
     const results = await Promise.all(
-      batch.map((file) => checkSingleFile(installPath, file))
+      batch.map((file) => checkSingleFile(installPath, file, strict))
     )
+    checkedBytes += batch.reduce((a, f) => a + f.size, 0)
 
     results.forEach((needsDownload, idx) => {
       if (needsDownload) toDownload.push(batch[idx])
@@ -225,8 +231,9 @@ export async function diffManifest(installPath, manifest, onProgress) {
 
     checked += batch.length
     const elapsedSec = (Date.now() - startTime) / 1000
-    const rate = elapsedSec > 0.5 ? checked / elapsedSec : 0
-    const etaSeconds = rate > 0 ? Math.round((manifest.files.length - checked) / rate) : null
+    // Estimation sur les octets (les fichiers vont de quelques Ko à 4 Go) et non sur leur nombre
+    const rate = elapsedSec > 0.5 ? checkedBytes / elapsedSec : 0
+    const etaSeconds = rate > 0 ? Math.round((allBytes - checkedBytes) / rate) : null
     if (onProgress) onProgress({ phase: 'checking', checked, total: manifest.files.length, etaSeconds })
   }
 
@@ -1030,13 +1037,13 @@ function resumeCloudSync() {
  * confirmDownload({ totalBytes, fileCount }) doit résoudre true/false ; s'il
  * n'est pas fourni, le téléchargement démarre sans demander.
  */
-export async function syncGame(installPath, onProgress, confirmDownload) {
+export async function syncGame(installPath, onProgress, confirmDownload, opts = {}) {
   let gameWasRunning = false
   onProgress?.({ phase: 'fetching-manifest' })
   const manifest = await fetchManifest()
 
   onProgress?.({ phase: 'checking', checked: 0, total: manifest.files.length })
-  const { toDownload, totalBytes } = await diffManifest(installPath, manifest, onProgress)
+  const { toDownload, totalBytes } = await diffManifest(installPath, manifest, onProgress, !!opts.strict)
 
   // Fichiers préparés lors d'une synchro précédente qui ne servent plus (déjà à jour ou retirés du manifest)
   const needed = new Set(toDownload.map((f) => f.path))

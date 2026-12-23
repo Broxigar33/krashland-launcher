@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('krash', {
   },
   game: {
     chooseFolder: () => ipcRenderer.invoke('game:chooseFolder'),
-    sync: () => ipcRenderer.invoke('game:sync'),
+    sync: (opts) => ipcRenderer.invoke('game:sync', opts),
     checkVersion: () => ipcRenderer.invoke('game:checkVersion'),
     onSyncProgress: (callback) => {
       const handler = (_e, progress) => callback(progress)
