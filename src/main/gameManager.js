@@ -208,7 +208,7 @@ async function checkSingleFile(installPath, file, strict = false) {
  * parallèle, le temps total se rapproche du fichier le plus lent du lot plutôt
  * que de leur somme.
  */
-export async function diffManifest(installPath, manifest, onProgress, strict = false) {
+export async function diffManifest(installPath, manifest, onProgress, strict = false, concurrencyOverride = 0) {
   const toDownload = []
   let checked = 0
   let checkedBytes = 0
@@ -216,7 +216,7 @@ export async function diffManifest(installPath, manifest, onProgress, strict = f
   const startTime = Date.now()
   // Vérification stricte : chaque fichier est relu en entier (sha256), sans se fier aux dates.
   // Moins de fichiers à la fois pour ne pas faire s'étrangler un disque dur mécanique.
-  const concurrency = strict ? 3 : DIFF_CONCURRENCY
+  const concurrency = concurrencyOverride || (strict ? 3 : DIFF_CONCURRENCY)
 
   for (let i = 0; i < manifest.files.length; i += concurrency) {
     const batch = manifest.files.slice(i, i + concurrency)
@@ -1043,7 +1043,15 @@ export async function syncGame(installPath, onProgress, confirmDownload, opts = 
   const manifest = await fetchManifest()
 
   onProgress?.({ phase: 'checking', checked: 0, total: manifest.files.length })
-  const { toDownload, totalBytes } = await diffManifest(installPath, manifest, onProgress, !!opts.strict)
+  const diff = await diffManifest(installPath, manifest, onProgress, !!opts.strict)
+  const toDownload = diff.toDownload
+  let totalBytes = diff.totalBytes
+  // Fichiers signalés défectueux par une vérification complète précédente : à retélécharger même si taille et
+  // date semblent bonnes.
+  for (const rel of opts.force || []) {
+    const f = manifest.files.find((x) => x.path === rel)
+    if (f && !toDownload.includes(f)) { toDownload.push(f); totalBytes += f.size }
+  }
 
   // Fichiers préparés lors d'une synchro précédente qui ne servent plus (déjà à jour ou retirés du manifest)
   const needed = new Set(toDownload.map((f) => f.path))

@@ -3,7 +3,7 @@ import { join } from 'path'
 import fs from 'fs'
 import Store from 'electron-store'
 import { setupLogging } from './logger.js'
-import { syncGame, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles, setSignatureRequired, wasLastManifestSigned, setSpeedLimit } from './gameManager.js'
+import { syncGame, fetchManifest, diffManifest, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles, setSignatureRequired, wasLastManifestSigned, setSpeedLimit } from './gameManager.js'
 import { buildDiagnostic } from './diagnostic.js'
 import { launchGame } from './gameLauncher.js'
 import { fetchYoutubeVideos } from './youtube.js'
@@ -123,6 +123,45 @@ function rememberSignature() {
 const STRICT_VERIFY_VERSION = '1.0.9'
 
 let syncInProgress = false
+let verifyInProgress = false
+
+/**
+ * Vérification complète en arrière-plan (lecture seule, un fichier à la fois pour ne pas gêner le jeu) :
+ * hash de chaque fichier du manifest, sans se fier aux dates. Ne modifie rien : s'il y a des fichiers
+ * défectueux, ils sont mémorisés et le launcher propose de les corriger (l'installation attend la fermeture
+ * du jeu). Une vérification interrompue (launcher fermé) sera relancée à la prochaine ouverture.
+ */
+async function verifyInBackground(installPath, sender) {
+  if (verifyInProgress) return
+  verifyInProgress = true
+  const send = (payload) => safeSend(sender, 'verify:status', payload)
+  try {
+    applyNetSettings()
+    const manifest = await fetchManifest()
+    rememberSignature()
+    send({ phase: 'running', checked: 0, total: manifest.files.length })
+    const { toDownload, totalBytes } = await diffManifest(
+      installPath, manifest,
+      (p) => send({ phase: 'running', checked: p.checked, total: p.total, etaSeconds: p.etaSeconds }),
+      true, 1
+    )
+    if (!toDownload.length) {
+      store.set('verify.strictDone', STRICT_VERIFY_VERSION)
+      store.delete('verify.strictBad')
+      send({ phase: 'ok' })
+      setTimeout(() => mainWindow?.close(), 5000)
+    } else {
+      store.set('verify.strictBad', toDownload.map((f) => f.path))
+      console.warn(`[verify] ${toDownload.length} fichier(s) défectueux :`, toDownload.map((f) => f.path).join(', '))
+      send({ phase: 'problem', count: toDownload.length, totalBytes, files: toDownload.slice(0, 6).map((f) => f.path) })
+    }
+  } catch (err) {
+    console.warn('[verify] vérification impossible :', err.message)
+    send({ phase: 'error', error: err.message })
+  } finally {
+    verifyInProgress = false
+  }
+}
 
 /**
  * Demande au renderer si le joueur accepte le téléchargement, et attend sa
@@ -169,6 +208,7 @@ ipcMain.handle('game:chooseFolder', async () => {
 // fichiers" dans les Options, jamais automatiquement à chaque démarrage du launcher.
 ipcMain.handle('game:sync', async (event, opts) => {
   if (syncInProgress) return { ok: false, error: 'Synchronisation déjà en cours' }
+  if (verifyInProgress) return { ok: false, error: 'Vérification complète en cours : attends sa fin.' }
   const installPath = store.get('game.installPath')
   if (!installPath) return { ok: false, error: "Dossier d'installation non défini" }
 
@@ -179,7 +219,7 @@ ipcMain.handle('game:sync', async (event, opts) => {
       installPath,
       (progress) => safeSend(event.sender, 'game:sync-progress', progress),
       (plan) => askDownloadConfirmation(event.sender, plan),
-      { strict: !!opts?.strict }
+      { strict: !!opts?.strict, force: store.get('verify.strictBad') || [] }
     )
     rememberSignature()
     // Téléchargement refusé : rien n'a été installé, l'état de vérification
@@ -188,8 +228,10 @@ ipcMain.handle('game:sync', async (event, opts) => {
 
     store.set('game.installVerified', true)
     // Vérification stricte terminée (ou installation toute neuve, déjà intégralement contrôlée par hash)
-    if (opts?.strict || (result.manifestFiles && result.updated >= result.manifestFiles.length)) {
+    const hadBad = (store.get('verify.strictBad') || []).length > 0
+    if (opts?.strict || hadBad || (result.manifestFiles && result.updated >= result.manifestFiles.length)) {
       store.set('verify.strictDone', STRICT_VERIFY_VERSION)
+      store.delete('verify.strictBad')
     }
     if (result.version) store.set('game.manifestVersion', result.version)
     if (result.manifestFiles) {
@@ -210,7 +252,7 @@ ipcMain.handle('game:sync', async (event, opts) => {
 // ── IPC : lancement du jeu (le joueur saisit ses identifiants dans le client lui-même) ──
 let playInProgress = false
 
-ipcMain.handle('game:play', async () => {
+ipcMain.handle('game:play', async (event) => {
   if (playInProgress) return { ok: false, error: 'Lancement déjà en cours' }
 
   const installPath = store.get('game.installPath')
@@ -247,6 +289,10 @@ ipcMain.handle('game:checkVersion', async () => {
     }
     const q = await quickCheck(installPath, localVersion)
     rememberSignature()
+    // Fichiers défectueux repérés par la dernière vérification complète et pas encore corrigés
+    if (q.upToDate && (store.get('verify.strictBad') || []).length) {
+      return { ok: true, upToDate: false, remoteVersion: q.remoteVersion, localVersion, reason: 'verification' }
+    }
     return { ok: true, upToDate: q.upToDate, remoteVersion: q.remoteVersion, localVersion, reason: q.reason, file: q.file }
   } catch (err) {
     return { ok: false, error: err.message }

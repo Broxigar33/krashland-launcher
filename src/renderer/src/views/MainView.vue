@@ -142,6 +142,21 @@
           {{ statusLabel }}
         </div>
         <div v-if="launchError" class="launch-error">{{ launchError }}</div>
+        <div v-if="verify" class="verify-box">
+          <template v-if="verify.phase === 'running'">
+            🔍 Vérification complète des fichiers en arrière-plan ({{ verify.checked }}/{{ verify.total }}<template v-if="verify.etaSeconds"> — environ {{ Math.max(1, Math.round(verify.etaSeconds / 60)) }} min</template>).
+            Tu peux jouer : le launcher se fermera ensuite.
+          </template>
+          <template v-else-if="verify.phase === 'ok'">✅ Tous les fichiers du jeu sont intacts. Le launcher va se fermer.</template>
+          <template v-else-if="verify.phase === 'problem'">
+            ⚠ {{ verify.count }} fichier{{ verify.count > 1 ? 's' : '' }} du jeu {{ verify.count > 1 ? 'sont' : 'est' }} abîmé{{ verify.count > 1 ? 's' : '' }} ou périmé{{ verify.count > 1 ? 's' : '' }}
+            ({{ formatSize(verify.totalBytes) }} à retélécharger) : {{ verify.files.join(', ') }}{{ verify.count > verify.files.length ? '…' : '' }}.
+            Les corrections s'installeront dès que tu fermes le jeu.
+            <button class="btn btn-gold verify-btn" :disabled="gameStatus !== 'ready'" @click="fixProblems">Télécharger les corrections</button>
+          </template>
+          <template v-else-if="verify.phase === 'fixed'">✅ Corrections installées. Relance le jeu pour en profiter.</template>
+          <template v-else-if="verify.phase === 'error'">Vérification interrompue ({{ verify.error }}). Elle sera refaite au prochain lancement.</template>
+        </div>
         <div v-if="gameStatus === 'downloading'" class="progress-track">
           <div class="progress-fill" :style="{ width: progressPercent + '%' }" />
         </div>
@@ -170,6 +185,9 @@ const newsError = ref('')
 const installPath = ref('')
 const syncError = ref('')
 const launchError = ref('')
+const gameLaunched = ref(false)
+// Vérification complète en arrière-plan (premier lancement de cette version) : null | {phase, ...}
+const verify = ref(null)
 // Résolue dynamiquement via IPC (config:get) — reflète KRASH_API_URL côté main
 // process, donc reste cohérente avec le reste du launcher (auth, sync, play)
 // même en test local (sinon le fetch news tapait toujours krashland.fr en prod).
@@ -193,6 +211,7 @@ let removeProgressListener = null
 let removeConfirmListener = null
 let contentUpdateInterval = null
 let serverPollInterval = null
+let removeVerifyListener = null
 
 const SERVER_POLL_INTERVAL_MS = 60 * 1000
 
@@ -287,7 +306,7 @@ const statusLabel = computed(() => {
     error: syncError.value || 'Erreur de synchronisation'
   }[gameStatus.value] || ''
 })
-const playDisabled = computed(() => !['ready', 'error', 'confirm', 'pending-download'].includes(gameStatus.value))
+const playDisabled = computed(() => (gameLaunched.value && gameStatus.value === 'ready') || !['ready', 'error', 'confirm', 'pending-download'].includes(gameStatus.value))
 const playLabel = computed(() => {
   if (gameStatus.value === 'launching') return 'Lancement...'
   if (gameStatus.value === 'error') return 'RÉESSAYER'
@@ -311,6 +330,13 @@ function declineDownload() {
 }
 
 function openExternal(url) { window.open(url, '_blank') }
+// Corrige les fichiers repérés par la vérification complète : téléchargement tout de suite, installation à la
+// fermeture du jeu (le launcher attend, voir applyStaged côté main).
+async function fixProblems() {
+  verify.value = null
+  const res = await runSync()
+  if (res?.ok && !res.cancelled) verify.value = { phase: 'fixed' }
+}
 function openLogs() { window.krash.game.openLogs() }
 
 const speedLimit = ref(0)
@@ -424,15 +450,11 @@ async function play() {
   const res = await window.krash.game.play()
 
   gameStatus.value = 'ready'
-  // Premier lancement de cette version : vérification complète des fichiers avant de jouer. Tout est bon ->
-  // le jeu démarre et le launcher se ferme ; sinon les mises à jour sont proposées (puis le jeu démarre).
-  if (!res.ok && res.needsStrict) {
-    const sync = await runSync({ strict: true })
-    if (sync?.ok && !sync.cancelled) await play()
-    return
-  }
   // Fichiers à mettre à jour avant de jouer : on lance la synchro au lieu du jeu
   if (!res.ok && res.needsSync) { await runSync(); return }
+  // Jeu lancé et vérification complète en arrière-plan : le launcher reste ouvert (et le bouton Jouer bloqué
+  // pour ne pas lancer un second jeu)
+  if (res.ok && res.verifying) gameLaunched.value = true
   // Échec de démarrage du jeu : on reste prêt à rejouer (pas de nouvelle synchro) et on explique pourquoi
   if (!res.ok) launchError.value = res.error || 'Le jeu ne s\'est pas lancé'
 }
@@ -493,6 +515,8 @@ onMounted(async () => {
     }
   })
 
+  removeVerifyListener = window.krash.game.onVerifyStatus((st) => { verify.value = st })
+
   removeConfirmListener = window.krash.game.onConfirmDownload((p) => {
     plan.value = p
     // Pendant l'onboarding, c'est OnboardingView qui affiche la confirmation :
@@ -538,6 +562,7 @@ async function checkForContentUpdate() {
 }
 
 onUnmounted(() => {
+  removeVerifyListener?.()
   removeProgressListener?.()
   removeConfirmListener?.()
   if (contentUpdateInterval) clearInterval(contentUpdateInterval)
@@ -633,6 +658,8 @@ select.input { width: 100%; padding: .5rem .6rem; background: rgba(0,0,0,.35); c
 .btn-recheck { margin-top: 1.25rem; font-size: .78rem; padding: .55rem 1rem; letter-spacing: 0; text-transform: none; }
 .btn-danger { color: #cc6d6d; border-color: #cc6d6d44; }
 .btn-danger:hover { background: #cc6d6d22; color: #e08080; }
+.verify-box { margin-top: .5rem; max-width: 560px; font-size: .78rem; line-height: 1.4; color: var(--text-muted); }
+.verify-btn { display: block; margin-top: .4rem; padding: .35rem .9rem; font-size: .78rem; }
 .launch-error { margin-top: .4rem; max-width: 520px; font-size: .78rem; line-height: 1.35; color: #e08a8a; }
 .obsolete-section { margin-top: 1.25rem; padding: .75rem 1rem; border: 1px solid #cc6d6d44; border-radius: var(--radius); background: rgba(204,109,109,.06); }
 .obsolete-notice { font-size: .8rem; color: #cc6d6d; margin: 0 0 .5rem; }

@@ -33,6 +33,11 @@ contextBridge.exposeInMainWorld('krash', {
     },
     replyConfirmDownload: (accepted) => ipcRenderer.send('game:confirm-download-reply', accepted),
     play: () => ipcRenderer.invoke('game:play'),
+    onVerifyStatus: (callback) => {
+      const handler = (_e, status) => callback(status)
+      ipcRenderer.on('verify:status', handler)
+      return () => ipcRenderer.removeListener('verify:status', handler)
+    },
     findObsolete: () => ipcRenderer.invoke('game:findObsolete'),
     deleteObsolete: (files) => ipcRenderer.invoke('game:deleteObsolete', files),
     openLogs: () => ipcRenderer.invoke('game:openLogs'),
