@@ -253,7 +253,7 @@ const serverStatusText = computed(() => {
 
 const statusClass = computed(() => ({
   'dot-green': gameStatus.value === 'ready',
-  'dot-gold': ['downloading', 'finalizing', 'checking', 'launching', 'suspending-cloud-sync', 'confirm', 'pending-download'].includes(gameStatus.value),
+  'dot-gold': ['downloading', 'finalizing', 'checking', 'launching', 'suspending-cloud-sync', 'paused-game', 'confirm', 'pending-download'].includes(gameStatus.value),
   'dot-red': ['error', 'no-path'].includes(gameStatus.value)
 }))
 const statusLabel = computed(() => {
@@ -280,6 +280,7 @@ const statusLabel = computed(() => {
   return {
     'no-path': "Choisis un dossier d'installation dans Options",
     'suspending-cloud-sync': 'Pause synchronisation cloud...',
+    'paused-game': 'Mise à jour en pause : ferme le jeu pour qu\'elle se termine',
     checking: 'Vérification des fichiers...',
     ready: 'Prêt à jouer',
     launching: 'Lancement du jeu...',
@@ -422,6 +423,8 @@ async function play() {
   const res = await window.krash.game.play()
 
   gameStatus.value = 'ready'
+  // Fichiers à mettre à jour avant de jouer : on lance la synchro au lieu du jeu
+  if (!res.ok && res.needsSync) { await runSync(); return }
   // Échec de démarrage du jeu : on reste prêt à rejouer (pas de nouvelle synchro) et on explique pourquoi
   if (!res.ok) launchError.value = res.error || 'Le jeu ne s\'est pas lancé'
 }
@@ -470,6 +473,9 @@ onMounted(async () => {
       downloadedBytes.value = progress.downloadedBytes
       totalBytes.value = progress.totalBytes
       etaSeconds.value = progress.etaSeconds ?? null
+    } else if (progress.phase === 'paused-game-running') {
+      gameStatus.value = 'paused-game'
+      etaSeconds.value = null
     } else if (progress.phase === 'finalizing') {
       gameStatus.value = 'finalizing'
       finalizingFile.value = progress.currentFile || ''

@@ -27,8 +27,10 @@ export async function buildDiagnostic({ appVersion, installPath, manifestVersion
   L.push(`Manifest local : ${manifestVersion || 'aucun'} | vérifié : ${installVerified ? 'oui' : 'non'} | signature exigée : ${sigRequired ? 'oui' : 'non'}`)
   L.push(`Limite de débit : ${speedLimit ? speedLimit + ' Mo/s' : 'aucune'}`)
 
+  let remote = null
   try {
     const { data } = await axios.get(config.MANIFEST_URL, { timeout: 8000 })
+    remote = data
     L.push(`Manifest serveur : ${data.version} (${(data.files || []).length} fichiers)`)
   } catch (e) { L.push(`Manifest serveur : INJOIGNABLE (${e.message})`) }
   try {
@@ -67,6 +69,30 @@ export async function buildDiagnostic({ appVersion, installPath, manifestVersion
     const rl = path.join(dataDir, config.REALMLIST_LOCALE, 'realmlist.wtf')
     L.push(`realmlist.wtf : ${fs.existsSync(rl) ? fs.readFileSync(rl, 'utf8').trim() : 'ABSENT'}`)
   } else L.push('Dossier Data : ABSENT')
+
+  // Contrôle des fichiers du jeu par rapport au manifest du serveur (présence + taille, sans tout relire)
+  if (remote && Array.isArray(remote.files)) {
+    const bad = []
+    for (const f of remote.files) {
+      try {
+        const sz = fs.statSync(path.join(installPath, f.path)).size
+        if (sz !== f.size) bad.push(`${f.path} : taille ${sz} au lieu de ${f.size}`)
+      } catch { bad.push(`${f.path} : ABSENT`) }
+    }
+    L.push(bad.length ? `⚠ ${bad.length} fichier(s) différent(s) du serveur :` : '✔ Tous les fichiers du manifest sont présents avec la bonne taille')
+    bad.slice(0, 20).forEach((b) => L.push('  ' + b))
+    const left = []
+    const walk = (dir, depth = 0) => {
+      if (depth > 3) return
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name)
+        if (e.isDirectory()) walk(full, depth + 1)
+        else if (/\.krashnew$/i.test(e.name)) left.push(path.relative(installPath, full))
+      }
+    }
+    try { walk(dataDir) } catch {}
+    if (left.length) L.push(`Mise à jour interrompue (fichiers préparés non installés) : ${left.join(', ')}`)
+  }
 
   const addons = path.join(installPath, 'Interface', 'AddOns')
   if (fs.existsSync(addons)) {

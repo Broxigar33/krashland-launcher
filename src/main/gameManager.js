@@ -680,6 +680,107 @@ async function checkDiskSpace(installPath, requiredBytes) {
   return { ok: true, free, required }
 }
 
+// ── Jeu en cours d'exécution ────────────────────────────────────────────────
+// WoW garde ses patchs (MPQ) ouverts. Remplacer des patchs pendant que le jeu tourne, ou le lancer au milieu
+// d'une mise à jour, donne des affichages cassés (objets rétroportés invisibles, modèles manquants…).
+// Les nouveaux fichiers sont donc d'abord préparés à côté (*.krashnew), puis mis en place d'un seul coup,
+// uniquement quand le jeu est fermé.
+function runCmd(cmd, timeout = 8000) {
+  return new Promise((resolve) => {
+    execCb(cmd, { timeout, windowsHide: true }, (err, stdout) => resolve({ err, out: String(stdout || '') }))
+  })
+}
+
+const norm = (p) => path.resolve(p).replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')
+
+export async function isGameRunning(installPath) {
+  if (process.platform === 'win32') {
+    // Chemin de chaque Wow.exe lancé : seul compte celui de CE dossier d'installation (on peut avoir deux copies)
+    const ps = await runCmd('powershell -NoProfile -NonInteractive -Command "$p=@(Get-Process -Name Wow -ErrorAction SilentlyContinue); $p.Count; $p | ForEach-Object { $_.Path }"')
+    if (!ps.err) {
+      const lines = ps.out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      const count = parseInt(lines[0], 10) || 0
+      if (!count) return false
+      const paths = lines.slice(1)
+      if (!paths.length) return true // chemin illisible : par prudence on considère que c'est le nôtre
+      const root = norm(installPath) + '/'
+      return paths.some((x) => (norm(x) + '/').startsWith(root) || norm(path.dirname(x)) + '/' === root)
+    }
+    const tl = await runCmd('tasklist /FI "IMAGENAME eq Wow.exe" /NH /FO CSV')
+    return /"wow\.exe"/i.test(tl.out)
+  }
+  const r = await runCmd("pgrep -if 'wow\\.exe'")
+  return !r.err
+}
+
+/** Attend la fermeture du jeu. Retourne true si on a dû attendre. */
+async function waitForGameClosed(installPath, onProgress) {
+  if (!(await isGameRunning(installPath))) return false
+  console.log('[sync] le jeu est lancé : installation des fichiers en pause jusqu\'à sa fermeture')
+  onProgress?.({ phase: 'paused-game-running' })
+  while (await isGameRunning(installPath)) await wait(2000)
+  console.log('[sync] le jeu est fermé : reprise')
+  onProgress?.({ phase: 'finalizing', currentFile: 'mise en place des fichiers', filesDone: 0, filesTotal: 1 })
+  return true
+}
+
+const stagedPath = (dest) => dest + '.krashnew'
+
+/** Un fichier déjà préparé (*.krashnew) lors d'une synchro interrompue est réutilisé s'il est intact. */
+async function stagedIsValid(dest, file) {
+  const sp = stagedPath(dest)
+  try {
+    if (fs.statSync(sp).size !== file.size) return false
+    return (await sha256File(sp)) === file.sha256
+  } catch { return false }
+}
+
+async function renameWithRetry(from, to) {
+  let lastErr
+  for (let i = 1; i <= 5; i++) {
+    try { await fs.promises.rename(from, to); return } catch (err) {
+      lastErr = err
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err
+      await wait(500 * i)
+    }
+  }
+  throw lastErr
+}
+
+/**
+ * Met en place tous les fichiers préparés, d'un seul coup (quelques secondes), jeu fermé.
+ * Retourne true si le jeu a dû être attendu.
+ */
+async function applyStaged(installPath, files, onProgress) {
+  let waited = false
+  let pending = files.slice()
+  while (pending.length) {
+    if (await waitForGameClosed(installPath, onProgress)) waited = true
+    const failed = []
+    for (const file of pending) {
+      const dest = path.join(installPath, file.path)
+      try {
+        await renameWithRetry(stagedPath(dest), dest)
+        if (file.mtime) { try { fs.utimesSync(dest, file.mtime, file.mtime) } catch {} }
+      } catch (err) {
+        // Fichier verrouillé : le jeu vient sans doute d'être lancé. On repasse par l'attente.
+        console.warn(`[sync] mise en place impossible pour ${file.path} (${err.code}) : nouvelle tentative après fermeture du jeu`)
+        failed.push(file)
+      }
+    }
+    if (failed.length && failed.length === pending.length && !(await isGameRunning(installPath))) {
+      throw new Error(`Impossible de remplacer ${failed[0].path} : fichier verrouillé par un autre programme (antivirus ?). Réessaie dans un instant.`)
+    }
+    pending = failed
+  }
+  return waited
+}
+
+/** Vide le cache d'objets du client (WDB) : sinon il peut garder l'ancienne apparence d'objets modifiés. */
+function clearClientCache(installPath) {
+  try { fs.rmSync(path.join(installPath, 'Cache', 'WDB'), { recursive: true, force: true }) } catch {}
+}
+
 /**
  * Télécharge tous les fichiers manquants/modifiés, avec callback de progression
  * (bytes téléchargés / total) pour alimenter la barre de progression UI.
@@ -713,7 +814,8 @@ async function downloadFiles(installPath, files, manifestBaseUrl, totalBytes, on
   for (let i = 0; i < files.length; i++) {
     const file = files[i]
     const url = getUrlForFile(manifestBaseUrl, file.path)
-    const dest = path.join(installPath, file.path)
+    const finalDest = path.join(installPath, file.path)
+    const dest = stagedPath(finalDest) // les fichiers sont préparés à côté, puis mis en place par applyStaged()
 
     let fileBytes = 0
     const onBytes = (bytesForThisFile) => {
@@ -739,7 +841,11 @@ async function downloadFiles(installPath, files, manifestBaseUrl, totalBytes, on
     }
 
     try {
-      await downloadFile(url, dest, onBytes, onRetry, file.path, onFinalize, file.sha256, file.size)
+      if (await stagedIsValid(finalDest, file)) {
+        console.log(`[sync] déjà préparé et intact : ${file.path}`)
+      } else {
+        await downloadFile(url, dest, onBytes, onRetry, file.path, onFinalize, file.sha256, file.size)
+      }
     } catch (primaryErr) {
       // Serveur principal injoignable après tous les retries → tentative sur le fallback
       if (!MANIFEST_FALLBACK_URL) throw primaryErr
@@ -752,14 +858,6 @@ async function downloadFiles(installPath, files, manifestBaseUrl, totalBytes, on
     completedBytes += file.size
     downloadedBytes = completedBytes
 
-    // On aligne la date de modification du fichier écrit sur celle du manifest.
-    // Sans ça, le fichier fraîchement téléchargé porte la date de la copie, donc
-    // le fast-path taille+mtime de diffManifest ne s'applique jamais : au
-    // lancement suivant, le launcher re-hashe intégralement tout ce qu'il vient
-    // de télécharger (plusieurs dizaines de Go de MPQ = plusieurs minutes).
-    if (file.mtime) {
-      try { fs.utimesSync(dest, file.mtime, file.mtime) } catch {}
-    }
   }
 }
 
@@ -933,11 +1031,19 @@ function resumeCloudSync() {
  * n'est pas fourni, le téléchargement démarre sans demander.
  */
 export async function syncGame(installPath, onProgress, confirmDownload) {
+  let gameWasRunning = false
   onProgress?.({ phase: 'fetching-manifest' })
   const manifest = await fetchManifest()
 
   onProgress?.({ phase: 'checking', checked: 0, total: manifest.files.length })
   const { toDownload, totalBytes } = await diffManifest(installPath, manifest, onProgress)
+
+  // Fichiers préparés lors d'une synchro précédente qui ne servent plus (déjà à jour ou retirés du manifest)
+  const needed = new Set(toDownload.map((f) => f.path))
+  for (const f of manifest.files) {
+    if (needed.has(f.path)) continue
+    try { fs.unlinkSync(stagedPath(path.join(installPath, f.path))) } catch {}
+  }
 
   if (toDownload.length) {
     // Au-delà du seuil, on demande l'accord du joueur avant de lancer le
@@ -976,7 +1082,11 @@ export async function syncGame(installPath, onProgress, confirmDownload) {
 
     onProgress?.({ phase: 'downloading', downloadedBytes: 0, totalBytes })
     try {
+      // 1) préparation à côté (le jeu peut être lancé : il voit encore l'ancien jeu, cohérent)
       await downloadFiles(installPath, toDownload, MANIFEST_URL, totalBytes, onProgress)
+      // 2) mise en place d'un seul coup, uniquement jeu fermé (en pause tant qu'il tourne)
+      gameWasRunning = await applyStaged(installPath, toDownload, onProgress)
+      clearClientCache(installPath)
     } finally {
       // On redémarre OneDrive quoi qu'il arrive (succès ou erreur de téléchargement)
       if (inCloud) resumeCloudSync()
@@ -985,11 +1095,12 @@ export async function syncGame(installPath, onProgress, confirmDownload) {
 
   ensureRealmlist(installPath)
 
-  // Retire les patchs et addons que le serveur déclare obsolètes (liste "obsolete" du manifest)
+  // Retire les patchs et addons que le serveur déclare obsolètes (liste "obsolete" du manifest), jeu fermé
+  if (manifest.obsolete?.length) await waitForGameClosed(installPath, onProgress)
   const retired = removeRetiredFiles(installPath, manifest)
 
   onProgress?.({ phase: 'ready' })
-  return { updated: toDownload.length, retired, version: manifest.version, manifestFiles: manifest.files.map(f => f.path) }
+  return { updated: toDownload.length, retired, gameWasRunning, version: manifest.version, manifestFiles: manifest.files.map(f => f.path) }
 }
 
 // Exposé pour les tests uniquement
