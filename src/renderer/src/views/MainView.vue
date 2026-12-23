@@ -614,6 +614,7 @@ onUnmounted(() => {
 .field { display: flex; flex-direction: column; gap: .4rem; font-size: .8rem; color: var(--text-muted); }
 .path-row { display: flex; gap: .5rem; }
 .path-row .input { flex: 1; font-size: .8rem; }
+select.input { width: 100%; padding: .5rem .6rem; background: rgba(0,0,0,.35); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); font-size: .8rem; }
 .path-row .btn { font-size: .78rem; padding: .5rem .9rem; letter-spacing: 0; text-transform: none; }
 .btn-recheck { margin-top: 1.25rem; font-size: .78rem; padding: .55rem 1rem; letter-spacing: 0; text-transform: none; }
 .btn-danger { color: #cc6d6d; border-color: #cc6d6d44; }
