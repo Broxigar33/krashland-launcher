@@ -539,6 +539,8 @@ function downloadSegmented(url, tmpPath, onBytes, expectedSize, conns) {
     }
     const fd = fs.openSync(tmpPath, fs.existsSync(tmpPath) ? 'r+' : 'w+')
     if (sizeOf(tmpPath) !== expectedSize) fs.ftruncateSync(fd, expectedSize)
+    // Reprise : on annonce tout de suite ce qui est déjà téléchargé, sinon la barre repart à 0 alors que le fichier reprend.
+    if (doneBytes.some((d) => d > 0)) onBytes?.(doneBytes.reduce((x, y) => x + y, 0))
 
     const segStart = (i) => i * segLen
     const segEnd = (i) => Math.min((i + 1) * segLen, expectedSize) - 1
@@ -751,6 +753,9 @@ async function stagedIsValid(dest, file) {
   const sp = stagedPath(dest)
   try {
     if (fs.statSync(sp).size !== file.size) return false
+    // Manifest sans empreinte pour ce fichier : on ne peut contrôler que la taille (sinon un fichier déjà
+    // entièrement préparé serait jeté et retéléchargé depuis zéro).
+    if (!file.sha256) return true
     return (await sha256File(sp)) === file.sha256
   } catch { return false }
 }
