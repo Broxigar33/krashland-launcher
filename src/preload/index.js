@@ -41,7 +41,13 @@ contextBridge.exposeInMainWorld('krash', {
     findObsolete: () => ipcRenderer.invoke('game:findObsolete'),
     deleteObsolete: (files) => ipcRenderer.invoke('game:deleteObsolete', files),
     openLogs: () => ipcRenderer.invoke('game:openLogs'),
-    diagnostic: () => ipcRenderer.invoke('game:diagnostic')
+    diagnostic: () => ipcRenderer.invoke('game:diagnostic'),
+    clearCache: () => ipcRenderer.invoke('game:clearCache'),
+    onPlayWait: (callback) => {
+      const handler = (_e, info) => callback(info)
+      ipcRenderer.on('game:play-wait', handler)
+      return () => ipcRenderer.removeListener('game:play-wait', handler)
+    }
   },
   update: {
     check: () => ipcRenderer.invoke('update:check'),

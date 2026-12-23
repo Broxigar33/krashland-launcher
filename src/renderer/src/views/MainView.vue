@@ -124,6 +124,10 @@
             <option v-for="n in [1, 2, 5, 10, 20, 50]" :key="n" :value="n">{{ n }} Mo/s</option>
           </select>
         </label>
+        <button v-if="installPath" class="btn btn-outline btn-recheck" @click="clearCache" :disabled="cacheBusy" style="margin-top:.5rem">
+          {{ cacheBusy ? 'Nettoyage…' : '🧹 Vider le cache du jeu' }}
+        </button>
+        <div v-if="cacheMsg" :class="['cache-msg', cacheOk ? 'cache-ok' : 'cache-ko']">{{ cacheMsg }}</div>
         <button class="btn btn-outline btn-recheck" @click="copyDiagnostic" style="margin-top:.5rem">
           {{ diagnosticMsg || '🩺 Copier le diagnostic (en cas de problème)' }}
         </button>
@@ -212,6 +216,7 @@ let removeConfirmListener = null
 let contentUpdateInterval = null
 let serverPollInterval = null
 let removeVerifyListener = null
+let removePlayWaitListener = null
 
 const SERVER_POLL_INTERVAL_MS = 60 * 1000
 
@@ -341,6 +346,28 @@ function openLogs() { window.krash.game.openLogs() }
 
 const speedLimit = ref(0)
 const diagnosticMsg = ref('')
+const cacheBusy = ref(false)
+const cacheMsg = ref('')
+const cacheOk = ref(false)
+// Vide le cache du client (objets/créatures mémorisés). Le message dit clairement pourquoi si c'est impossible (jeu ouvert…)
+async function clearCache() {
+  cacheBusy.value = true
+  cacheMsg.value = ''
+  try {
+    const res = await window.krash.game.clearCache()
+    cacheOk.value = !!res?.ok
+    if (res?.ok) {
+      cacheMsg.value = res.freedBytes ? `✅ ${res.message} (${formatSize(res.freedBytes)} libérés)` : `✅ ${res.message}`
+    } else {
+      cacheMsg.value = '❌ ' + (res?.error || 'Impossible de vider le cache.')
+    }
+  } catch (err) {
+    cacheOk.value = false
+    cacheMsg.value = '❌ Impossible de vider le cache : ' + err.message
+  } finally {
+    cacheBusy.value = false
+  }
+}
 async function saveSpeedLimit() {
   await window.krash.store.set('game.speedLimit', Number(speedLimit.value) || 0)
 }
@@ -454,6 +481,7 @@ async function play() {
   if (!res.ok && res.needsSync) { await runSync(); return }
   // Jeu lancé et vérification complète en arrière-plan : le launcher reste ouvert (et le bouton Jouer bloqué
   // pour ne pas lancer un second jeu)
+  if (res.ok) launchError.value = ''
   if (res.ok && res.verifying) gameLaunched.value = true
   // Échec de démarrage du jeu : on reste prêt à rejouer (pas de nouvelle synchro) et on explique pourquoi
   if (!res.ok) launchError.value = res.error || 'Le jeu ne s\'est pas lancé'
@@ -516,6 +544,7 @@ onMounted(async () => {
   })
 
   removeVerifyListener = window.krash.game.onVerifyStatus((st) => { verify.value = st })
+  removePlayWaitListener = window.krash.game.onPlayWait((i) => { launchError.value = '⏳ ' + (i?.message || 'Un fichier du jeu est occupé, nouvelle tentative…') })
 
   removeConfirmListener = window.krash.game.onConfirmDownload((p) => {
     plan.value = p
@@ -563,6 +592,7 @@ async function checkForContentUpdate() {
 
 onUnmounted(() => {
   removeVerifyListener?.()
+  removePlayWaitListener?.()
   removeProgressListener?.()
   removeConfirmListener?.()
   if (contentUpdateInterval) clearInterval(contentUpdateInterval)
@@ -660,6 +690,9 @@ select.input { width: 100%; padding: .5rem .6rem; background: rgba(0,0,0,.35); c
 .btn-danger:hover { background: #cc6d6d22; color: #e08080; }
 .verify-box { margin-top: .5rem; max-width: 560px; font-size: .78rem; line-height: 1.4; color: var(--text-muted); }
 .verify-btn { display: block; margin-top: .4rem; padding: .35rem .9rem; font-size: .78rem; }
+.cache-msg { margin-top: .4rem; max-width: 520px; font-size: .78rem; line-height: 1.35; }
+.cache-ok { color: #8fd18f; }
+.cache-ko { color: #e08a8a; }
 .launch-error { margin-top: .4rem; max-width: 520px; font-size: .78rem; line-height: 1.35; color: #e08a8a; }
 .obsolete-section { margin-top: 1.25rem; padding: .75rem 1rem; border: 1px solid #cc6d6d44; border-radius: var(--radius); background: rgba(204,109,109,.06); }
 .obsolete-notice { font-size: .8rem; color: #cc6d6d; margin: 0 0 .5rem; }

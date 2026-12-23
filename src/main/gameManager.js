@@ -776,7 +776,13 @@ async function applyStaged(installPath, files, onProgress) {
       }
     }
     if (failed.length && failed.length === pending.length && !(await isGameRunning(installPath))) {
-      throw new Error(`Impossible de remplacer ${failed[0].path} : fichier verrouillé par un autre programme (antivirus ?). Réessaie dans un instant.`)
+      // Dit pourquoi (antivirus détecté, OneDrive, droits…) plutôt qu'un message générique
+      let why = ''
+      try {
+        const { explainLock } = await import('./lockCheck.js')
+        why = (await explainLock(installPath, path.join(installPath, failed[0].path), 'EBUSY', {})).message
+      } catch {}
+      throw new Error(why || `Impossible de remplacer ${failed[0].path} : fichier verrouillé par un autre programme (antivirus ?). Réessaie dans un instant.`)
     }
     pending = failed
   }

@@ -6,6 +6,7 @@ import path from 'path'
 import crypto from 'crypto'
 import axios from 'axios'
 import config from './config.js'
+import { checkClientFiles } from './lockCheck.js'
 
 function sha256Short(file) {
   return new Promise((resolve) => {
@@ -70,6 +71,16 @@ export async function buildDiagnostic({ appVersion, installPath, manifestVersion
     const rl = path.join(dataDir, config.REALMLIST_LOCALE, 'realmlist.wtf')
     L.push(`realmlist.wtf : ${fs.existsSync(rl) ? fs.readFileSync(rl, 'utf8').trim() : 'ABSENT'}`)
   } else L.push('Dossier Data : ABSENT')
+
+  // Les patchs sont-ils lisibles par le jeu ? (verrou antivirus, jeu ouvert, fichier abîmé…)
+  try {
+    const chk = await checkClientFiles(installPath, { maxWaitMs: 0 })
+    if (chk.ok) L.push(`✔ Tous les patchs sont lisibles (${chk.checked} contrôlés)`)
+    else {
+      L.push(`⚠ ${chk.problems.length} patch(s) inutilisable(s) :`)
+      chk.problems.slice(0, 10).forEach((p) => L.push(`  ${p.file} : ${p.code} (${p.cause}${p.antivirus ? ' : ' + p.antivirus.join(', ') : ''})`))
+    }
+  } catch (err) { L.push('Contrôle de lecture des patchs impossible : ' + err.message) }
 
   // Contrôle des fichiers du jeu par rapport au manifest du serveur (présence + taille, sans tout relire)
   if (remote && Array.isArray(remote.files)) {

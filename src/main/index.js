@@ -3,9 +3,10 @@ import { join } from 'path'
 import fs from 'fs'
 import Store from 'electron-store'
 import { setupLogging } from './logger.js'
-import { legacyCleanup, syncGame, fetchManifest, diffManifest, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles, setSignatureRequired, wasLastManifestSigned, setSpeedLimit } from './gameManager.js'
+import { legacyCleanup, isGameRunning, syncGame, fetchManifest, diffManifest, fetchManifestVersion, quickCheck, findObsoleteFiles, deleteObsoleteFiles, setSignatureRequired, wasLastManifestSigned, setSpeedLimit } from './gameManager.js'
 import { buildDiagnostic } from './diagnostic.js'
 import { launchGame } from './gameLauncher.js'
+import { checkClientFiles, clearGameCache } from './lockCheck.js'
 import { fetchYoutubeVideos } from './youtube.js'
 import { setupAutoUpdate } from './autoUpdate.js'
 import config from './config.js'
@@ -257,18 +258,63 @@ ipcMain.handle('game:play', async (event) => {
 
   const installPath = store.get('game.installPath')
   if (!installPath) return { ok: false, error: "Dossier d'installation non défini" }
+  if (syncInProgress) return { ok: false, error: 'Une mise à jour est en cours : attends sa fin avant de lancer le jeu.' }
 
   playInProgress = true
   try {
-    launchGame(installPath)
-    // Ferme le launcher après le lancement du jeu — le joueur n'en a plus besoin
-    // et WoW tourne en processus indépendant (child.unref() dans gameLauncher.js).
+    // 0) Jeu déjà ouvert : inutile (et risqué) d'en lancer un second.
+    if (await isGameRunning(installPath)) {
+      return {
+        ok: false,
+        error: 'Le jeu est déjà ouvert. Si tu ne le vois pas, ferme « Wow.exe » dans le Gestionnaire des tâches puis clique à nouveau sur Jouer.'
+      }
+    }
+
+    // 1) Les fichiers sont-ils à jour ? (contrôle rapide, sans lire les contenus). Hors ligne : on laisse jouer.
+    try {
+      applyNetSettings()
+      const q = await quickCheck(installPath, store.get('game.manifestVersion'))
+      rememberSignature()
+      const pendingFix = (store.get('verify.strictBad') || []).length > 0
+      if (!q.upToDate || pendingFix) return { ok: false, needsSync: true }
+    } catch (err) {
+      console.warn('[play] contrôle de version impossible, lancement sans mise à jour :', err.message)
+    }
+
+    // 2) Tous les patchs sont-ils lisibles ? (antivirus, OneDrive, jeu encore en fermeture…) Sinon on dit pourquoi.
+    const chk = await checkClientFiles(installPath, {
+      launcherBusy: syncInProgress,
+      onWait: () => safeSend(event.sender, 'game:play-wait', { message: 'Un fichier du jeu est occupé (antivirus ?), nouvelle tentative…' })
+    })
+    if (!chk.ok) return { ok: false, error: chk.error, problems: chk.problems }
+
+    // 3) Lancement (la promesse n'aboutit qu'après quelques secondes de vie du processus)
+    await launchGame(installPath)
+
+    // Premier lancement de cette version : le launcher reste ouvert et vérifie tout en arrière-plan.
+    if (store.get('verify.strictDone') !== STRICT_VERIFY_VERSION) {
+      verifyInBackground(installPath, event.sender)
+      return { ok: true, verifying: true }
+    }
+    // Ferme le launcher après le lancement du jeu — WoW tourne en processus indépendant (child.unref()).
     setTimeout(() => mainWindow?.close(), 1000)
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err.message }
   } finally {
     playInProgress = false
+  }
+})
+
+// Vider le cache du jeu (Cache/WDB). Refus avec message clair si le jeu est ouvert ou le cache verrouillé.
+ipcMain.handle('game:clearCache', async () => {
+  const installPath = store.get('game.installPath')
+  if (!installPath) return { ok: false, error: "Dossier d'installation non défini" }
+  if (syncInProgress) return { ok: false, error: 'Une mise à jour est en cours : attends sa fin avant de vider le cache.' }
+  try {
+    return await clearGameCache(installPath)
+  } catch (err) {
+    return { ok: false, error: `Impossible de vider le cache : ${err.message}` }
   }
 })
 
