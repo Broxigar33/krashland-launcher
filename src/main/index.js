@@ -8,6 +8,7 @@ import { buildDiagnostic } from './diagnostic.js'
 import { launchGame } from './gameLauncher.js'
 import { checkClientFiles, clearGameCache } from './lockCheck.js'
 import { fetchYoutubeVideos } from './youtube.js'
+import { checkGameServer } from './serverStatus.js'
 import { setupAutoUpdate } from './autoUpdate.js'
 import config from './config.js'
 
@@ -82,6 +83,7 @@ ipcMain.handle('config:get', () => ({
 }))
 
 ipcMain.handle('youtube:list', (_e, force) => fetchYoutubeVideos(!!force))
+ipcMain.handle('server:check', (_e, host, port) => checkGameServer(host, port))
 
 ipcMain.on('window:minimize', () => mainWindow?.minimize())
 ipcMain.on('window:close', () => mainWindow?.close())

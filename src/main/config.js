@@ -48,6 +48,9 @@ MCowBQYDK2VwAyEAz7VAm5EFq2ErzTuQneKSwrdlLibdpZGtI8Z9+IE+sbw=
   DISCORD_URL: 'https://discord.gg/MfWpPBDCcm',
   VOTE_URL: 'https://serveur-prive.net/world-of-warcraft/krashland/vote',
   YOUTUBE_URL: 'https://www.youtube.com/@Krashland',
+  // Serveur de jeu (celui du realmlist) : sert au test « serveur en ligne » fait depuis le launcher.
+  GAME_HOST: process.env.KRASH_GAME_HOST || 'krashland.fr',
+  GAME_PORT: Number(process.env.KRASH_GAME_PORT) || 8085,
   // Réseaux sociaux : un lien vide n'est pas affiché dans le launcher.
   INSTAGRAM_URL: process.env.KRASH_INSTAGRAM_URL || 'https://www.instagram.com/krashlandwow/',
   FACEBOOK_URL: process.env.KRASH_FACEBOOK_URL || 'https://www.facebook.com/people/Krashland/61578664487860/',

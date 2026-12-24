@@ -398,19 +398,22 @@ async function copyDiagnostic() {
 }
 
 async function fetchServerStats() {
+  // Source de vérité : connexion directe au serveur de jeu depuis cet ordinateur. Le site (/status) ne sert
+  // qu'à donner l'adresse et le port du royaume, ou de repli si le test direct est impossible.
+  let host, port, siteOnline = null
   try {
-    // /status teste réellement le serveur de jeu. Repli sur /stats tant que le site n'a pas la nouvelle route.
-    let res = await fetch(`${apiBaseUrl.value}/status`)
-    if (res.status === 404) {
-      res = await fetch(`${apiBaseUrl.value}/stats`)
-      if (!res.ok) throw new Error()
-      serverOnline.value = true
-      return
+    const res = await fetch(`${apiBaseUrl.value}/status`)
+    if (res.ok) {
+      const j = await res.json()
+      siteOnline = !!j.online
+      host = j.host
+      port = Number(j.port) || undefined
     }
-    if (!res.ok) throw new Error()
-    serverOnline.value = !!(await res.json()).online
+  } catch {}
+  try {
+    serverOnline.value = !!(await window.krash.server.check(host, port))
   } catch {
-    serverOnline.value = false
+    serverOnline.value = siteOnline === true
   }
 }
 

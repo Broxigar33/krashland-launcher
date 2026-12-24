@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('krash', {
   youtube: {
     list: (force) => ipcRenderer.invoke('youtube:list', force)
   },
+  server: {
+    check: (host, port) => ipcRenderer.invoke('server:check', host, port)
+  },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
     close: () => ipcRenderer.send('window:close'),
